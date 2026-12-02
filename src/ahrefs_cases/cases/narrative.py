@@ -57,6 +57,7 @@ def compose(case: CaseData) -> str:
     """
     sentences = [
         _intro(case),
+        _shift(case),
         _result(case),
         _support(case),
         _volume(case),
@@ -73,6 +74,28 @@ def _intro(case: CaseData) -> str:
         f"Период работ — {case.period.months} мес.: "
         f"{MONTHS_RU[start.month - 1]} {start.year} — {MONTHS_RU[end.month - 1]} {end.year}."
     )
+
+
+def _shift(case: CaseData) -> str:
+    """Почему рост посчитан не за весь период работ (Z65, Z67); за весь — пусто.
+
+    Предложение о периоде работ остаётся: работы шли столько, сколько записано в файле, —
+    короче только отрезок данных, по которому посчитаны точки (`CaseData.shown`).
+    """
+    shown, period = case.shown, case.period
+    sentences = []
+    if shown.start != period.start:
+        first = shown.start
+        sentences.append(
+            f"Первый месяц данных Ahrefs о сайте — {MONTHS_RU[first.month - 1]} {first.year}: "
+            "рост посчитан от него, а не от старта работ."
+        )
+    if shown.end != period.end:
+        last = shown.end
+        sentences.append(
+            f"Работы ещё идут: рост посчитан по {MONTHS_RU[last.month - 1]} {last.year} включительно."
+        )
+    return " ".join(sentences)
 
 
 def _where(case: CaseData) -> str:
@@ -105,7 +128,9 @@ def _result(case: CaseData) -> str:
         return ""
     before, after = number(main.before), number(main.after)
     if not main.grew:
-        return f"Органический трафик за период работ: {before} → {after} визитов в месяц."
+        # Отрезок данных короче периода — «за период работ» неправда; какой он, сказал `_shift`.
+        span = " за период работ" if case.shown == case.period else ""
+        return f"Органический трафик{span}: {before} → {after} визитов в месяц."
     if main.pct is None:
         return f"Органический трафик вырос с нуля до {after} визитов в месяц."
     return (
@@ -163,6 +188,9 @@ def allowed_numbers(case: CaseData) -> set[str]:
         str(case.period.start.year),
         str(case.period.end.year),
         str(case.period.months),
+        # Годы отрезка данных — тоже числа кейса: «по ноябрь 2026» у периода до 2027 года.
+        str(case.shown.start.year),
+        str(case.shown.end.year),
     ]
     for change in case.changes:
         pieces.extend((number(change.before), number(change.after), percent(change.pct)))

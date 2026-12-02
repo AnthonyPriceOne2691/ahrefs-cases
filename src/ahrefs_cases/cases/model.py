@@ -12,7 +12,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from calendar import monthrange
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
@@ -187,6 +188,31 @@ class Period:
         return (self.end.year - self.start.year) * 12 + self.end.month - self.start.month + 1
 
 
+def data_span(period: Period, window_a: Sequence[date], window_b: Sequence[date]) -> Period:
+    """Отрезок, который покрывают точки кейса: от окна точки А до окна точки Б (Z65, Z67).
+
+    Пока точки стоят на границах периода, отрезок — сам период работ. У сайта моложе
+    периода он начинается первым месяцем окна точки А, у периода, который ещё идёт,
+    кончается последним месяцем окна точки Б. Окон нет (кейс собран до них) — период как
+    есть: о сдвиге мы не знаем. Окна — вердикта, а не рядов: ряды докупают и после него, а
+    числа листа — точки вердикта (урок L41). Правило одно на лист, текст кейса и бриф
+    листа и карточки.
+    """
+    start, end = period.start, period.end
+    if window_a and window_a[0] > date(start.year, start.month, 1):
+        start = window_a[0]
+    if window_b and window_b[-1] < date(end.year, end.month, 1):
+        last = window_b[-1]
+        end = date(last.year, last.month, monthrange(last.year, last.month)[1])
+    return Period(start=start, end=end)
+
+
+def late_point_a(period: Period, window_a: Sequence[date]) -> date | None:
+    """Месяц, с которого посчитана точка А, если он позже месяца старта (Z67); иначе `None`."""
+    start = data_span(period, window_a, ()).start
+    return start if start != period.start else None
+
+
 @dataclass(frozen=True, slots=True)
 class CaseData:
     """Кейс как данные: блоки ТЗ, изменения А → Б, подсветка и кривые."""
@@ -287,6 +313,11 @@ class CaseData:
         списка — как записан в файле: чужое слово лучше выдуманной подписи.
         """
         return service_label(self.service)
+
+    @property
+    def shown(self) -> Period:
+        """Отрезок данных листа «Динамика» — `data_span` по окнам точек этого кейса."""
+        return data_span(self.period, self.window_a, self.window_b)
 
     def change(self, subject: str) -> Change | None:
         """Изменение по метрике — или `None`, если её в кейсе нет."""

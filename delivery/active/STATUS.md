@@ -7,7 +7,7 @@
 - **kind:** bugfix
 - **repro_test:** tests/test_case_data_span.py (M157–M160)
 - **diagnosis:** n/a reason=причины названы находкой проверки второй поставки (стенд 02.12): шапка, строка под главной цифрой и подпись листа берут период работ (`case.period`), пунктир «старт работ» встаёт на первый месяц оси не раньше старта (`charts._start_mark`), бриф называет точку А «трафиком на старте» (`brief_known._project_kind`)
-- **phase:** implement
+- **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
 - **human_ok_spec:** deferred reason=подпись владельца — позже; примеры M157–M160 уходят на подпись вместе с примерами двух первых поставок задачи
