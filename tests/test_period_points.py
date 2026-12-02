@@ -241,6 +241,22 @@ async def test_ongoing_period_is_measured_to_the_last_full_month(db_session: Asy
     assert "period_ongoing" not in subjects, "кончившийся период о себе не говорит"
 
 
+async def test_nothing_to_measure_says_why_in_the_run_log_words(db_session: AsyncSession) -> None:
+    """M156: мерить ещё нечего — справка называет причину, а не «посчитано по» дню раньше старта.
+
+    Стенд 02.12: проекту с началом 15.12.2026 вердикт писал «период работ ещё идёт:
+    посчитано по 30.11.2026» — работ ещё нет, и день стоит до их начала.
+    """
+    ruleset = await seed_thresholds(db_session)
+    waiting = await _project(db_session, "later.example", date(2026, 12, 15), date(2027, 5, 31))
+
+    computed = await compute_verdict(db_session, waiting, ruleset, source=_SOURCE, today=TODAY)
+
+    notes = [r.note for r in computed.decision.reasons if r.subject == "period_ongoing"]
+    assert notes == ["работы ещё не начались: начало периода 15.12.2026"]
+    assert computed.decision.group is Group.INSUFFICIENT_DATA
+
+
 async def test_young_site_gets_a_verdict(db_session: AsyncSession) -> None:
     """M151: точка А — июнь–июль, вердикт по порогам, справка «история начинается позже»."""
     ruleset = await seed_thresholds(db_session)
@@ -302,7 +318,7 @@ async def test_young_site_and_ongoing_period_still_get_cases(db_session: AsyncSe
 
 
 async def test_reclassification_refreshes_the_decision_day(db_session: AsyncSession) -> None:
-    """Пересчёт по той же версии переписывает день вердикта: по нему сверяют точку Б."""
+    """M155: пересчёт по той же версии переписывает день вердикта — по нему сверяют точку Б."""
     await seed_thresholds(db_session)
     project = await _project(db_session, "again.example", date(2025, 1, 1), date(2025, 12, 31))
     await _store_traffic(db_session, project, _traffic(_months(date(2025, 1, 1), 12)))

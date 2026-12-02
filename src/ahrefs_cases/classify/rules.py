@@ -115,6 +115,8 @@ class Evidence:
     """Месяцы, которых версия порогов просит, а никто не покупал."""
     measured_until: date | None = None
     """Конец периода позже последнего полного месяца — по какой день посчитано (Z65)."""
+    waiting: str = ""
+    """Мерить ещё нечего — почему, словами журнала прогона (`scheme.not_started_reason`)."""
 
 
 def decide(
@@ -154,7 +156,7 @@ def decide(
             facts.period_start,
             facts.point_a.at if facts.point_a is not None else None,
         ),
-        *_period_ongoing(facts.measured_until),
+        *_period_ongoing(facts.measured_until, facts.waiting),
         *short_windows,
     ]
     if blockers:
@@ -257,13 +259,19 @@ def _truncated_history(
     ]
 
 
-def _period_ongoing(measured_until: date | None) -> list[Reason]:
+def _period_ongoing(measured_until: date | None, waiting: str = "") -> list[Reason]:
     """Период работ ещё идёт — посчитано не по его концу, а по последнему полному месяцу.
 
     Справкой, а не блокером: вердикт по уже прошедшей части законен, но читатель
-    кейса обязан знать, что «Б» — не конец работ (Z65, прогон 10.11).
+    кейса обязан знать, что «Б» — не конец работ (Z65, прогон 10.11). Мерить ещё
+    нечего — «посчитано по» назвало бы день раньше старта: справка говорит причину
+    теми же словами, что журнал прогона (стенд 02.12).
     """
-    if measured_until is None:
+    if waiting:
+        note = waiting
+    elif measured_until is not None:
+        note = f"период работ ещё идёт: посчитано по {measured_until:%d.%m.%Y}"
+    else:
         return []
     return [
         Reason(
@@ -271,7 +279,7 @@ def _period_ongoing(measured_until: date | None) -> list[Reason]:
             fact=None,
             threshold=None,
             passed=False,
-            note=f"период работ ещё идёт: посчитано по {measured_until:%d.%m.%Y}",
+            note=note,
             decisive=False,
         )
     ]

@@ -20,7 +20,7 @@ from ahrefs_cases.classify import series as series_module
 from ahrefs_cases.classify.deltas import between
 from ahrefs_cases.classify.rules import Decision, Evidence, decide
 from ahrefs_cases.classify.rulesets import active_ruleset, thresholds_of
-from ahrefs_cases.collect.scheme import measured_end
+from ahrefs_cases.collect.scheme import measured_end, not_started, not_started_reason
 from ahrefs_cases.storage._enums import Group, Metric, MetricSource, ProjectStatus
 from ahrefs_cases.storage.models.project import Project
 from ahrefs_cases.storage.models.ruleset import Ruleset
@@ -119,6 +119,9 @@ async def compute_verdict(
             period_start=project.period_start,
             unbought=gap.describe(),
             measured_until=end if end < project.period_end else None,
+            waiting=not_started_reason(project.period_start, today)
+            if not_started(project.period_start, project.period_end, today)
+            else "",
         ),
     )
     return Computed(
