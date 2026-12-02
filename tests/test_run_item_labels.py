@@ -26,6 +26,7 @@ def _labels() -> dict[str, str]:
 
 
 def test_every_run_outcome_has_a_label() -> None:
+    """M149: подписан каждый исход перечня — и новый, и те, что будут (L120)."""
     labels = _labels()
 
     missing = [outcome.value for outcome in RunItemOutcome if outcome.value not in labels]
@@ -34,5 +35,10 @@ def test_every_run_outcome_has_a_label() -> None:
 
 
 def test_not_started_is_said_in_words() -> None:
-    """M149: пропуск «работы ещё не начались» — своим словом, а не «нет данных»."""
-    assert _labels()["skipped_not_started"] == "пропущен: работы ещё не начались"
+    """M149: пропуск — своим словом, а не «нет данных», и верным для обоих случаев.
+
+    Исход один на «работы впереди» и «первый месяц ещё идёт». Подпись «работы ещё не
+    начались» стенд 02.12 показал рядом с причиной «полного месяца работ ещё нет:
+    начало периода 01.12.2026» — работы уже шли. Который случай, говорит причина.
+    """
+    assert _labels()["skipped_not_started"] == "пропущен: мерить ещё рано"

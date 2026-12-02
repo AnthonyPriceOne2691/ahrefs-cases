@@ -56,7 +56,7 @@ def test_another_seed_names_its_file_and_version() -> None:
 
 
 def test_migration_writes_the_note_the_seed_writes() -> None:
-    """Миграция ставит ту же строку, что сид, и узнаёт ту, что писал прежний код."""
+    """M153: миграция ставит ту же строку, что сид, и узнаёт ту, что писал прежний код."""
     migration = seed_note_migration()
 
     assert migration.NEW_NOTE == DEFAULT_NOTE

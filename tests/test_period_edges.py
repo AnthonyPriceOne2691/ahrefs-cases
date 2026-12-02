@@ -31,6 +31,7 @@ from ahrefs_cases.collect.scheme import (
     measured_end,
     month_end,
     not_started,
+    not_started_reason,
 )
 from ahrefs_cases.config.ahrefs import CollectSchemeMode
 from ahrefs_cases.storage._enums import MetricSource, RunItemOutcome
@@ -81,6 +82,22 @@ def test_measurement_ends_on_the_last_full_month(
 def test_nothing_to_measure_before_the_first_full_month(period_start: date, expected: bool) -> None:
     """M149: «работы не начались» решается до выбора схемы — окно перевернулось бы (L26)."""
     assert not_started(period_start, date(2027, 5, 31), TODAY) is expected
+
+
+@pytest.mark.parametrize(
+    ("period_start", "reason"),
+    [
+        (date(2026, 12, 15), "работы ещё не начались: начало периода 15.12.2026"),
+        (
+            date(2026, 12, 1),
+            "полного месяца работ ещё нет: начало периода 01.12.2026, "
+            "мерить можно после 31.12.2026",
+        ),
+    ],
+)
+def test_nothing_to_measure_says_which_case(period_start: date, reason: str) -> None:
+    """M149: причина называет случай — работы впереди или первый месяц ещё идёт."""
+    assert not_started_reason(period_start, TODAY) == reason
 
 
 @pytest.mark.parametrize("mode", ["auto", "history"])
