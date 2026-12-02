@@ -22,6 +22,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import date
 from types import MappingProxyType
 
 from ahrefs_cases.cases.format import number
@@ -56,6 +57,10 @@ class BriefFacts:
 
     traffic_start: float | None
     """Органический трафик в точке А вердикта — число таблицы А → Б; `None` — не знаем."""
+
+    point_a_from: date | None
+    """Месяц, с которого посчитана точка А, если он позже месяца старта: сайт моложе периода
+    (Z67). `None` — точка А на старте или не знаем. Правило — `cases.model.late_point_a`."""
 
 
 Rule = Callable[[BriefFacts, Mapping[str, str]], str]
@@ -154,10 +159,18 @@ def _service_kind(facts: BriefFacts, _brief: Mapping[str, str]) -> str:
 
 
 def _project_kind(facts: BriefFacts, _brief: Mapping[str, str]) -> str:
-    """По трафику точки А: был — рост существующего сайта, ноль — запуск нового."""
+    """По трафику точки А: был — рост существующего сайта, ноль — запуск нового.
+
+    Точка А позже старта — «на старте» неправда: называется её месяц (Z67).
+    """
     traffic = facts.traffic_start
     if traffic is None or traffic < 0:
         return ""
+    if facts.point_a_from is not None:
+        where = f"в {facts.point_a_from:%m.%Y}, первом месяце данных Ahrefs,"
+        if traffic == 0:
+            return f"{_label('project_kind', 'launch')} ({where} трафика не было)"
+        return f"{_label('project_kind', 'growth')} (трафик {where} — {number(traffic)})"
     if traffic == 0:
         return f"{_label('project_kind', 'launch')} (на старте трафика не было)"
     return f"{_label('project_kind', 'growth')} (трафик на старте — {number(traffic)})"
