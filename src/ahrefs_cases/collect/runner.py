@@ -159,6 +159,7 @@ async def _execute_run(
 ) -> RunReport:
     """Тело прогона. Вынесено, чтобы перехват выше читался одной страницей."""
     build = _PLAN_BUILDERS[options.stage]
+    today = options.now or date.today()  # noqa: DTZ011 — календарная граница месяца
     # До плана, а не после: перенос отдаёт проекту месяцы, уже купленные другой
     # кампанией того же домена, и планировщик после этого их не заказывает.
     # Порядок здесь и есть вся экономия (Z8).
@@ -167,12 +168,13 @@ async def _execute_run(
         projects,
         source=engine.source,
         windows=options.windows or PointWindows(),
+        today=today,
     )
     plan = await build(
         session,
         projects,
         source=engine.source,
-        now=options.now or date.today(),  # noqa: DTZ011 — календарная граница месяца
+        now=today,
         refresh=options.refresh,
         windows=options.windows,
     )
@@ -224,6 +226,15 @@ async def _execute_run(
             outcome=RunItemOutcome.OK,
             reason=skipped.reason,
         )
+    for waiting in plan.not_started:
+        await add_item(
+            session,
+            run,
+            project_id=waiting.project_id,
+            raw_domain=waiting.domain,
+            outcome=RunItemOutcome.SKIPPED_NOT_STARTED,
+            reason=waiting.reason,
+        )
     await session.commit()
 
     points = await execute_tasks(session, engine, run, plan.tasks)
@@ -238,6 +249,7 @@ async def _execute_run(
         projects,
         source=engine.source,
         windows=options.windows or PointWindows(),
+        today=today,
     )
     await session.commit()
 
@@ -246,7 +258,8 @@ async def _execute_run(
         status=run.status.value,
         projects_total=run.projects_total,
         projects_ok=run.projects_ok,
-        projects_skipped=await count_outcome(session, run.id, RunItemOutcome.SKIPPED_NO_DATA),
+        projects_skipped=await count_outcome(session, run.id, RunItemOutcome.SKIPPED_NO_DATA)
+        + await count_outcome(session, run.id, RunItemOutcome.SKIPPED_NOT_STARTED),
         projects_aborted=await count_outcome(session, run.id, RunItemOutcome.SKIPPED_ABORTED),
         tasks_total=len(plan.tasks) + len(plan.cached),
         scheme_lines=tuple(scheme.as_lines()),

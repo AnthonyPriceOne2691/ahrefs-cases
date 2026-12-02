@@ -13,6 +13,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.settled import SETTLED
 
 from ahrefs_cases.collect.cache import (
     Coverage,
@@ -294,6 +295,7 @@ async def test_second_campaign_does_not_buy_the_same_months_again(
         [second],
         source=MetricSource.FIXTURE,
         windows=PointWindows(point_months=2),
+        today=SETTLED,
     )
     await db_session.flush()
     known = await coverage(db_session, second.id, (Metric.ORG_TRAFFIC,), MetricSource.FIXTURE)
@@ -341,6 +343,7 @@ async def test_sharing_does_not_stretch_the_series_beyond_the_period(
         [fresh],
         source=MetricSource.FIXTURE,
         windows=PointWindows(point_months=2),
+        today=SETTLED,
     )
 
     assert shared == 0, "перенесли месяцы, лежащие вне отрезка проекта"
@@ -377,7 +380,11 @@ async def test_sharing_ignores_another_target_mode(db_session: AsyncSession) -> 
     await db_session.flush()
 
     shared = await share_twin_points(
-        db_session, [section], source=MetricSource.FIXTURE, windows=PointWindows(point_months=2)
+        db_session,
+        [section],
+        source=MetricSource.FIXTURE,
+        windows=PointWindows(point_months=2),
+        today=SETTLED,
     )
 
     assert shared == 0, "перенесли данные другого режима подсчёта"

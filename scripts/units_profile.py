@@ -100,6 +100,8 @@ def _cost(spec: EndpointSpec, months: int, stage1_mode: CollectSchemeMode) -> tu
         windows=PointWindows(point_months=_POINT_WINDOW_MONTHS),
         max_history_months=24,
         mode=stage1_mode if spec is METRICS_HISTORY else "auto",
+        # Профиль — про кампанию, которая кончилась: мерить её можно целиком.
+        today=_shift(_ANCHOR, 1),
     )
     units = sum(spec.estimate_units(window.rows) for window in choice.windows)
     return choice.scheme.value, units

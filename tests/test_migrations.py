@@ -174,6 +174,59 @@ def test_bought_points_learn_the_country_of_their_project(
     assert column == []
 
 
+_BEFORE_SEED_NOTE = "f3a4b5c6d7e8"  # pragma: allowlist secret
+_NOTE_READ = "SELECT note FROM rulesets WHERE version = '0.0.0-default'"
+_OUTCOMES_READ = "SELECT unnest(enum_range(NULL::run_item_outcome))::text"
+
+
+def _set_default_note(note: str) -> str:
+    """Подпись версии по умолчанию — с её строкой, если строки ещё нет."""
+    return (
+        "INSERT INTO rulesets (version, payload, is_active, note) "
+        f"VALUES ('0.0.0-default', '{{}}'::jsonb, false, '{note}') "
+        "ON CONFLICT (version) DO UPDATE SET note = EXCLUDED.note"
+    )
+
+
+def test_seed_note_changes_only_the_untouched_default(
+    alembic_config: Config, needs_db: None
+) -> None:
+    """M153: старая подпись `0.0.0-default` — новая, откат на ступень — прежняя;
+    подпись, которую поправил человек, не тронута. Значение перечня исходов после
+    отката остаётся: `DROP VALUE` в Postgres нет, откаченный код его не пишет."""
+    from tests.test_ruleset_seed_note import seed_note_migration
+
+    from ahrefs_cases import config
+
+    migration = seed_note_migration()
+    url = config.storage.database_url
+    command.upgrade(alembic_config, "head")
+    before = _run_sql(url, _NOTE_READ)
+
+    command.downgrade(alembic_config, _BEFORE_SEED_NOTE)
+    _run_sql(url, _set_default_note(migration.OLD_NOTE))
+    command.upgrade(alembic_config, "head")
+    renamed = _run_sql(url, _NOTE_READ)
+    outcomes = _run_sql(url, _OUTCOMES_READ)
+    command.downgrade(alembic_config, _BEFORE_SEED_NOTE)
+    restored = _run_sql(url, _NOTE_READ)
+    kept_value = _run_sql(url, _OUTCOMES_READ)
+    _run_sql(url, _set_default_note("пороги поправил человек"))
+    command.upgrade(alembic_config, "head")
+    edited = _run_sql(url, _NOTE_READ)
+
+    if before:
+        _run_sql(url, _set_default_note(str(before[0][0])))
+    else:
+        _run_sql(url, "DELETE FROM rulesets WHERE version = '0.0.0-default'")
+
+    assert renamed == [(migration.NEW_NOTE,)]
+    assert ("SKIPPED_NOT_STARTED",) in outcomes
+    assert restored == [(migration.OLD_NOTE,)]
+    assert ("SKIPPED_NOT_STARTED",) in kept_value
+    assert edited == [("пороги поправил человек",)]
+
+
 def test_upgrade_downgrade_upgrade_cycle(alembic_config: Config, needs_db: None) -> None:
     """A1: три шага подряд без ошибок, и после downgrade не остаётся ENUM-типов.
 
