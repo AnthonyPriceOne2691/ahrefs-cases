@@ -27,6 +27,7 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.settled import SETTLED
 
 from ahrefs_cases.cases.builder import (
     VerdictFormatError,
@@ -556,7 +557,7 @@ async def test_normal_run_order_still_produces_cases(db_session: AsyncSession) -
     await collect_stage2(db_session, ids, AhrefsFixture(), now=date(2026, 9, 15))
 
     ruleset = await seed_thresholds(db_session)
-    await classify_projects(db_session, projects, source=MetricSource.FIXTURE)
+    await classify_projects(db_session, projects, source=MetricSource.FIXTURE, today=SETTLED)
     # Ступень кейса — **после** вердикта: так устроена экономия units.
     await collect_case_data(db_session, ids, AhrefsFixture(), now=date(2026, 9, 15))
 

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -104,6 +105,7 @@ async def preview(
     projects: Sequence[Project] | None = None,
     *,
     source: MetricSource,
+    today: date,
 ) -> PreviewReport:
     """Что даст эта версия порогов. **Ничего не пишет** — ни вердиктов, ни статусов.
 
@@ -119,7 +121,9 @@ async def preview(
     first_time: list[Change] = []
     missing: list[Skipped] = []
     unchanged = 0
-    for item in await verdicts_module.evaluate(session, targets, ruleset, source=source):
+    for item in await verdicts_module.evaluate(
+        session, targets, ruleset, source=source, today=today
+    ):
         if not item.has_data:
             missing.append(Skipped(domain=item.project.domain, reason=item.gap.describe()))
             continue
