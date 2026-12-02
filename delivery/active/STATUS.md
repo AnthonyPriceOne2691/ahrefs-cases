@@ -1,0 +1,33 @@
+# Active delivery status
+
+- **slug:** run-1011-case-pdf
+- **stack:** delivery@2.00, cqg@2.55, okf@1.19
+- **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
+- **class:** M
+- **kind:** bugfix
+- **repro_test:** tests/test_case_data_span.py (M157–M160)
+- **diagnosis:** n/a reason=причины названы находкой проверки второй поставки (стенд 02.12): шапка, строка под главной цифрой и подпись листа берут период работ (`case.period`), пунктир «старт работ» встаёт на первый месяц оси не раньше старта (`charts._start_mark`), бриф называет точку А «трафиком на старте» (`brief_known._project_kind`)
+- **phase:** implement
+- **builder:** agent:claude
+- **verifier:** human:anthony
+- **human_ok_spec:** deferred reason=подпись владельца — позже; примеры M157–M160 уходят на подпись вместе с примерами двух первых поставок задачи
+- **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
+- **shape-oracles:** cqg-deployed
+- **behavior-oracles:** tests-present
+- **artifact_oracle:** tests/test_case_data_span.py reason=лист проверяется на собранном HTML кейса — источнике PDF: шапка, строка под главной цифрой, подпись внизу, пунктир на рисунке; PDF целиком и карточка — рендер на стенде
+- **ci-oracles:** tooling
+- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `run-1011-case-pdf` поверх `run-1011-classify` в том же дереве; основная копия остаётся на `main`
+- **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
+- **blockers:** none
+- **new_dependency:** none
+- **runtime_paths:** none reason=Ahrefs не вызывается: лист и карточка читают кейс и записанный вердикт
+- **irreversible_surfaces:** none reason=схема базы не меняется, миграций нет; кейсы, собранные до выкатки, меняет только пересборка; откат кода возвращает прежний текст листа
+- **model_surface:** n/a reason=модель не вызывается
+- **rule_enforcers:** n/a reason=model_surface не объявлена
+- **canon_drift_waiver:** no
+- **baseline_growth_waiver:** no
+- **waivers:** none
+- **observability:** 1
+- **observe_signal:** на проде после выкатки и пересборки: PDF кейса сайта моложе периода — шапка «Динамика» и строка под главной цифрой называют месяцы данных, подпись внизу — «с первого месяца данных Ahrefs», пунктира «старт работ» нет; у кейса, чьи данные покрывают период, лист как прежде
+- **observe_until:** 2026-12-24
+- **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4
