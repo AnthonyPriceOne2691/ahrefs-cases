@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,6 +38,11 @@ from ahrefs_cases.collect.scheme import (
     Window,
     breakdown,
     choose_scheme,
+    month_spans,
+    months_of,
+    not_started,
+    not_started_reason,
+    span_end,
 )
 from ahrefs_cases.config.ahrefs import CollectSchemeMode
 from ahrefs_cases.storage._enums import Metric, MetricSource
@@ -84,6 +89,19 @@ class CachedTask:
 
 
 @dataclass(frozen=True, slots=True)
+class NotStarted:
+    """Проект, который мерить ещё нечего (M149): ни схемы, ни запроса, 0 units.
+
+    Отдельно от `CachedTask`, потому что это не экономия: «из кэша» в смете —
+    предъявляемое «уже куплено», а здесь не куплено ничего и покупать нечего.
+    """
+
+    project_id: int
+    domain: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class CollectPlan:
     """Что будет запрошено, что сэкономлено и какой схемой.
 
@@ -97,6 +115,7 @@ class CollectPlan:
     tasks: list[CollectTask]
     cached: list[CachedTask]
     choices: Mapping[tuple[int, str], SchemeChoice]
+    not_started: list[NotStarted] = field(default_factory=list)
 
     def estimated_units(self) -> int:
         """Смета: только по задачам, которые действительно уйдут в Ahrefs.
@@ -256,10 +275,16 @@ async def build_plan(
     # Без него две кампании одного домена платят за общие месяцы дважды в
     # одном прогоне, и смета показывает эту двойную цену как норму (Z8). Страна в ключе (Z53).
     claimed: dict[tuple[str, str, str, str], set[date]] = {}
+    waiting: list[NotStarted] = []
     for project in projects:
+        # До выбора схемы: у такого проекта окно перевернулось бы (урок L26).
+        if not_started(project.period_start, project.period_end, now):
+            reason = not_started_reason(project.period_start, now)
+            waiting.append(NotStarted(project_id=project.id, domain=project.domain, reason=reason))
+            continue
         skip_reason = await _skip_reason(session, project, refresh=refresh)
         for spec in specs:
-            choice = _choice_for(project, spec, asked, mode=mode)
+            choice = _choice_for(project, spec, asked, mode=mode, today=now)
             choices[(project.id, spec.name)] = choice
             if skip_reason is not None:
                 cached.append(_cached(project, spec, skip_reason))
@@ -274,40 +299,7 @@ async def build_plan(
             tasks.extend(planned)
             cached.extend(saved)
             cached.extend(twin_saved)
-    return CollectPlan(tasks=tasks, cached=cached, choices=choices)
-
-
-def _months_of(window_from: date, window_to: date) -> list[date]:
-    """Месяцы окна включительно — та же арифметика, что у цены запроса."""
-    months: list[date] = []
-    cursor = window_from.replace(day=1)
-    last = window_to.replace(day=1)
-    while cursor <= last:
-        months.append(cursor)
-        total = cursor.year * 12 + cursor.month
-        cursor = date(total // 12, total % 12 + 1, 1)
-    return months
-
-
-def _chunks(months: Sequence[date]) -> list[tuple[date, date]]:
-    """Подряд идущие месяцы — отрезками. Дыра внутри режет отрезок надвое.
-
-    Просить один отрезок от первого месяца до последнего было бы проще и
-    дороже: середина, купленная соседней кампанией, покупалась бы заново — то
-    есть ровно то, ради чего реестр и заводится.
-    """
-    if not months:
-        return []
-    spans: list[tuple[date, date]] = []
-    start = previous = months[0]
-    for month in months[1:]:
-        total = previous.year * 12 + previous.month
-        if month != date(total // 12, total % 12 + 1, 1):
-            spans.append((start, previous))
-            start = month
-        previous = month
-    spans.append((start, previous))
-    return spans
+    return CollectPlan(tasks=tasks, cached=cached, choices=choices, not_started=waiting)
 
 
 def _drop_twin_months(
@@ -326,7 +318,7 @@ def _drop_twin_months(
     saved: list[CachedTask] = []
     for task in planned:
         window = task.request
-        asked_months = _months_of(window.date_from, window.date_to or window.date_from)
+        asked_months = months_of(window.date_from, window.date_to or window.date_from)
         left = [month for month in asked_months if month not in claimed]
         claimed.update(asked_months)
         if not left:
@@ -335,13 +327,15 @@ def _drop_twin_months(
         if len(left) == len(asked_months):
             kept.append(task)
             continue
-        for span_from, span_to in _chunks(left):
+        for span_from, span_to in month_spans(left):
             kept.append(
                 CollectTask(
                     project_id=task.project_id,
                     domain=task.domain,
                     spec=task.spec,
-                    request=replace(window, date_from=span_from, date_to=span_to),
+                    request=replace(
+                        window, date_from=span_from, date_to=span_end(span_to, window.date_to)
+                    ),
                 )
             )
     return kept, saved
@@ -353,6 +347,7 @@ def _choice_for(
     asked: PointWindows,
     *,
     mode: CollectSchemeMode,
+    today: date,
 ) -> SchemeChoice:
     """Решение по паре «проект + endpoint».
 
@@ -378,6 +373,7 @@ def _choice_for(
         # `needs_series` бьёт цену: данные, которые существуют ради кривой,
         # нельзя купить двумя точками, как бы дёшево это ни было.
         mode="history" if spec.needs_series else mode,
+        today=today,
     )
 
 
@@ -418,7 +414,7 @@ async def _tasks_for_spec(
             if span is None:
                 cached.append(_cached(project, spec, "серия уже куплена целиком"))
                 continue
-            asked_window = Window(date_from=span[0], date_to=span[1])
+            asked_window = Window(date_from=span[0], date_to=span_end(span[1], window.date_to))
         elif choice.scheme is CollectScheme.FULL_HISTORY:
             date_from = await _incremental_from(
                 session, project, metrics, window, source=source, now=now, refresh=refresh

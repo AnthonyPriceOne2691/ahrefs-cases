@@ -12,8 +12,27 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ahrefs_cases import config
 from ahrefs_cases.classify.thresholds import Thresholds, ThresholdsError, load_seed, parse
 from ahrefs_cases.storage.models.ruleset import Ruleset
+
+DEFAULT_SEED_NAME = "thresholds.default.yml"
+"""Сид нейтральных умолчаний из репозитория (`config/classify.py`) — не пороги заказчика."""
+
+
+def seed_note(source: Path, version: str) -> str:
+    """Подпись версии, засеянной из файла: какой файл и какая версия (Z68).
+
+    Раньше подпись была строкой «сид из config/thresholds.example.yml
+    (Приложение А)» при **любом** файле. Прод с 24.09 сеял нейтральные умолчания,
+    а экран порогов подписывал их порогами ТЗ — поэтому никто и не заметил, что
+    классификация идёт не по ним (разбор 01.12).
+    """
+    shown = f"{source.parent.name}/{source.name}" if source.parent.name else source.name
+    note = f"сид из {shown}, версия {version}"
+    if source.name == DEFAULT_SEED_NAME:
+        note += " — нейтральные умолчания, не пороги заказчика"
+    return note
 
 
 async def seed_thresholds(session: AsyncSession, path: Path | None = None) -> Ruleset:
@@ -24,7 +43,8 @@ async def seed_thresholds(session: AsyncSession, path: Path | None = None) -> Ru
     молча переписывал бы пороги, по которым уже вынесены вердикты, и они
     перестали бы объясняться.
     """
-    seed = load_seed(path)
+    source = path or config.classify.thresholds_seed_path
+    seed = load_seed(source)
     existing = await by_version(session, seed.version)
     if existing is not None:
         return existing
@@ -33,7 +53,7 @@ async def seed_thresholds(session: AsyncSession, path: Path | None = None) -> Ru
         version=seed.version,
         payload=seed.model_dump(mode="json"),
         is_active=await _count(session) == 0,
-        note="сид из config/thresholds.example.yml (Приложение А)",
+        note=seed_note(source, seed.version),
     )
     session.add(ruleset)
     await session.flush()
