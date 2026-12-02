@@ -89,7 +89,7 @@ def test_point_a_anchor(
 
 
 def test_moved_anchor_is_said_even_one_month_late() -> None:
-    """Перенос точки А не проходит молча и при отставании в месяц (урок L129).
+    """M154: перенос точки А не проходит молча и при отставании в месяц (урок L129).
 
     При окне в месяц точка от первого месяца истории полная, и `_short_windows`
     молчит; сказать должна запись `history_truncated`.
@@ -146,7 +146,7 @@ def _view(series: MetricSeries, anchor_a: date, end: date, decided_on: date | No
 
 
 def test_case_check_accepts_the_young_site_anchor() -> None:
-    """Сверка кейса ставит точку А тем же правилом, что вердикт, — иначе отказ (Z67)."""
+    """M155: сверка кейса ставит точку А тем же правилом, что вердикт, — иначе отказ (Z67)."""
     project = _case_project(date(2025, 1, 1), date(2025, 12, 31))
     series = _traffic(_months(date(2025, 6, 1), 7))
     view = _view(series, date(2025, 6, 1), date(2025, 12, 31), decided_on=TODAY)
@@ -155,7 +155,7 @@ def test_case_check_accepts_the_young_site_anchor() -> None:
 
 
 def test_case_check_measures_point_b_on_the_verdict_day() -> None:
-    """Точка Б периода, который ещё идёт, — на последнем полном месяце дня вердикта (Z65).
+    """M155: точка Б периода, который ещё идёт, — на последнем полном месяце дня вердикта (Z65).
 
     Без дня вердикта сверка ставила бы её на конец периода и отказывала бы кейсу;
     месяц, прошедший после вердикта, кейс не останавливает — вердикт говорит,
