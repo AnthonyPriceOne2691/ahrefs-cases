@@ -19,6 +19,7 @@ from datetime import UTC, date, datetime
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.settled import SETTLED
 
 from ahrefs_cases import config
 from ahrefs_cases.cases.builder import build_cases
@@ -132,7 +133,9 @@ async def test_classify_by_named_source_does_not_need_the_live_mode(
             )
     ruleset = await seed_thresholds(db_session)
 
-    await classify_project(db_session, project, ruleset, source=reading_source(MetricSource.LIVE))
+    await classify_project(
+        db_session, project, ruleset, source=reading_source(MetricSource.LIVE), today=SETTLED
+    )
     await db_session.flush()
 
     verdict = (await db_session.execute(select(Verdict))).scalars().one()

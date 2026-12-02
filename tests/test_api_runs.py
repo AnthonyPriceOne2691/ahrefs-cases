@@ -20,6 +20,7 @@ from zipfile import ZipFile
 import pytest
 from fastapi.testclient import TestClient
 from tests.owned_rows import delete_owned, isolated_ruleset
+from tests.settled import SETTLED
 
 from ahrefs_cases.api import security
 from ahrefs_cases.api.main import app
@@ -240,7 +241,9 @@ def test_stage2_estimate_counts_the_candidates(
         from ahrefs_cases.storage import MetricSource
 
         projects = (await session.execute(select(Project))).scalars().all()  # type: ignore[attr-defined]
-        found = await stage2_candidates(session, projects, source=MetricSource.FIXTURE)  # type: ignore[arg-type]
+        found = await stage2_candidates(
+            session, projects, source=MetricSource.FIXTURE, today=SETTLED
+        )  # type: ignore[arg-type]
         expected.append(len(found))
 
     writer(_count)

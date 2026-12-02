@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +20,7 @@ from ahrefs_cases.classify import series as series_module
 from ahrefs_cases.classify.deltas import between
 from ahrefs_cases.classify.rules import Decision, Evidence, decide
 from ahrefs_cases.classify.rulesets import active_ruleset, thresholds_of
+from ahrefs_cases.collect.scheme import measured_end
 from ahrefs_cases.storage._enums import Group, Metric, MetricSource, ProjectStatus
 from ahrefs_cases.storage.models.project import Project
 from ahrefs_cases.storage.models.ruleset import Ruleset
@@ -78,24 +79,32 @@ async def compute_verdict(
     ruleset: Ruleset,
     *,
     source: MetricSource,
+    today: date,
 ) -> Computed:
     """Посчитать вердикт и **не** записывать. Ahrefs не трогается.
 
     Чтение серии здесь есть, записи нет: это единственная асимметрия, которую
     предпросмотр себе позволяет — прочитать, чтобы показать.
+
+    `today` — обязательным словом (L107): конец измерения — то же правило, что у
+    сбора (`scheme.measured_end`), и без даты его не посчитать.
     """
     thresholds = thresholds_of(ruleset)
     series = await series_module.load_series(session, project.id, source)
 
-    point_a = points_module.point_a(series, project.period_start, thresholds.windows)
-    point_b = points_module.point_b(series, project.period_end, thresholds.windows)
+    end = measured_end(project.period_end, today)
     months = series_module.months_covered(series, Metric.ORG_TRAFFIC)
-    after_start = [month for month in months if month >= project.period_start]
+    point_a, point_b = points_module.verdict_points(
+        series, project.period_start, project.period_end, thresholds.windows, today=today
+    )
+    # Месяцы после старта — до конца измерения: неполный текущий месяц, купленный
+    # до правки Z65, в пригодность не идёт, как не идёт и в точку Б.
+    after_start = [month for month in months if project.period_start <= month <= end]
 
     gap = coverage_module.gap(
         months,
         period_start=project.period_start,
-        period_end=project.period_end,
+        period_end=end,
         windows=thresholds.windows,
     )
     decision = decide(
@@ -109,6 +118,7 @@ async def compute_verdict(
             history_starts_at=months[0] if months else None,
             period_start=project.period_start,
             unbought=gap.describe(),
+            measured_until=end if end < project.period_end else None,
         ),
     )
     return Computed(
@@ -148,11 +158,12 @@ async def evaluate(
     ruleset: Ruleset,
     *,
     source: MetricSource,
+    today: date,
 ) -> list[Evaluated]:
     """Посчитать вердикты по версии порогов и проверить покрытие. Без записи."""
     evaluated: list[Evaluated] = []
     for project in projects:
-        computed = await compute_verdict(session, project, ruleset, source=source)
+        computed = await compute_verdict(session, project, ruleset, source=source, today=today)
         # Покрытие уже посчитано расчётом вердикта: второй экземпляр той же
         # проверки разошёлся бы с первым при первой правке окон.
         evaluated.append(Evaluated(project=project, computed=computed, gap=computed.gap))
@@ -165,9 +176,10 @@ async def classify_project(
     ruleset: Ruleset,
     *,
     source: MetricSource,
+    today: date,
 ) -> Decision:
     """Вердикт одного проекта — посчитать и записать."""
-    computed = await compute_verdict(session, project, ruleset, source=source)
+    computed = await compute_verdict(session, project, ruleset, source=source, today=today)
     await store(session, project, ruleset, computed)
     return computed.decision
 
@@ -177,20 +189,23 @@ async def classify_projects(
     projects: Sequence[Project],
     *,
     source: MetricSource,
+    today: date,
 ) -> ClassifyReport:
     """Классифицировать список проектов по действующей версии порогов."""
     ruleset = await active_ruleset(session)
     by_group: dict[Group, int] = {}
     for project in projects:
-        decision = await classify_project(session, project, ruleset, source=source)
+        decision = await classify_project(session, project, ruleset, source=source, today=today)
         by_group[decision.group] = by_group.get(decision.group, 0) + 1
     await session.flush()
     return ClassifyReport(ruleset_version=ruleset.version, total=len(projects), by_group=by_group)
 
 
-async def classify_all(session: AsyncSession, *, source: MetricSource) -> ClassifyReport:
+async def classify_all(
+    session: AsyncSession, *, source: MetricSource, today: date
+) -> ClassifyReport:
     projects = list((await session.execute(select(Project))).scalars().all())
-    return await classify_projects(session, projects, source=source)
+    return await classify_projects(session, projects, source=source, today=today)
 
 
 async def store(
@@ -226,6 +241,9 @@ async def store(
             "point_a": stmt.excluded.point_a,
             "point_b": stmt.excluded.point_b,
             "source": stmt.excluded.source,
+            # День пересчёта, а не первого решения: по нему сверка кейса
+            # восстанавливает конец измерения (`scheme.measured_end`, Z65).
+            "decided_at": func.now(),
         },
     )
     await session.execute(stmt)

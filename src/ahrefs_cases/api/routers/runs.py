@@ -277,9 +277,9 @@ async def estimate_stage2(
     windows = await point_windows(session)
     source = build_provider().source
     projects = list((await session.execute(select(Project))).scalars().all())
-    wanted = set(await stage2_candidates(session, projects, source=source))
-    chosen = [project for project in projects if project.id in wanted]
     today = date.today()  # noqa: DTZ011 — календарная граница закрытого месяца
+    wanted = set(await stage2_candidates(session, projects, source=source, today=today))
+    chosen = [project for project in projects if project.id in wanted]
     second = await build_stage2_plan(session, chosen, source=source, now=today, windows=windows)
     case = await build_case_plan(session, chosen, source=source, now=today, windows=windows)
     lines = [*second.scheme_breakdown().as_lines(), *case.scheme_breakdown().as_lines()]

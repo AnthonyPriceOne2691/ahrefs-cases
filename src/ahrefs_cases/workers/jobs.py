@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -249,7 +249,8 @@ async def _collect(run_id: int, *, refresh: bool, only: list[int] | None = None)
 
 
 async def _classify(session: AsyncSession) -> ClassifyReport:
-    report = await classify_all(session, source=build_provider().source)
+    today = date.today()  # noqa: DTZ011 — конец измерения по календарю
+    report = await classify_all(session, source=build_provider().source, today=today)
     await session.commit()
     return report
 
@@ -266,7 +267,8 @@ async def _stage2(run_id: int, *, only: list[int] | None = None) -> str:
         source = build_provider().source
         windows = await point_windows(session)
         projects = await _projects(session, only)
-        candidates = await stage2_candidates(session, projects, source=source)
+        today = date.today()  # noqa: DTZ011 — конец измерения по календарю
+        candidates = await stage2_candidates(session, projects, source=source, today=today)
         if run is not None:
             run.projects_total = len(candidates)
             await session.commit()

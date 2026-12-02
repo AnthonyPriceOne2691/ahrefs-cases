@@ -1,0 +1,33 @@
+# Active delivery status
+
+- **slug:** run-1011-fixes
+- **stack:** delivery@2.00, cqg@2.55, okf@1.19
+- **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
+- **class:** M
+- **kind:** bugfix
+- **repro_test:** tests/test_period_edges.py (M147–M150; M153 — tests/test_ruleset_seed_note.py)
+- **diagnosis:** n/a reason=причины названы до поставки разбором прогона 10.11 и замером 26.10: конец периода в будущем уходит в `date_to` как есть; окно точки А кончается 1-м числом (`scheme._shift_months`); заметка версии порогов зашита строкой в `classify/rulesets.py`
+- **phase:** verify
+- **builder:** agent:claude
+- **verifier:** human:anthony
+- **human_ok_spec:** deferred reason=владелец на связи через центр KPI; примеры отправлены на подпись at=2026-12-02 одной спекой, при разрезке 02.12 сюда ушли M147–M150 и M153 (M147 и M148 — без вердикта: он во второй поставке); M149 дополнен 02.12 по проходу стенда (период, начавшийся в текущем месяце, и подпись на экране) — на подпись в новом виде
+- **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
+- **shape-oracles:** cqg-deployed
+- **behavior-oracles:** tests-present
+- **artifact_oracle:** n/a reason=PDF и вёрстка экранов не меняются; новое на экране — подпись исхода в журнале прогона (`status.ts`, её держит тест подписей) и текст подписи версии порогов (данные) — проход на стенде
+- **ci-oracles:** tooling
+- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); основная копия остаётся на `main`
+- **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
+- **blockers:** none
+- **new_dependency:** none
+- **runtime_paths:** none reason=сбор исполняется фикстурным провайдером в тестах; живой Ahrefs — только прогоном отдела на проде
+- **irreversible_surfaces:** none reason=миграция 5a0e96d68001 откатывается на ступень: подпись версии `0.0.0-default` возвращается прежней; значение `SKIPPED_NOT_STARTED` в перечне исходов остаётся (`DROP VALUE` в Postgres нет), откаченный код его не пишет — как у 7b21c4e9d0a3; выкатка — по docs/PROD.md после бэкапа базы, ssh на прод открывает палец владельца
+- **model_surface:** n/a reason=модель не вызывается
+- **rule_enforcers:** n/a reason=model_surface не объявлена
+- **canon_drift_waiver:** no
+- **baseline_growth_waiver:** no
+- **waivers:** none
+- **observability:** 1
+- **observe_signal:** на проде после выкатки: в журнале первого прогона отдела ни одного «bad 'date_to'»; проекты, которым мерить ещё нечего, — «пропущен: мерить ещё рано» с причиной и 0 units; экран «Пороги» подписывает версию `0.0.0-default` «нейтральные умолчания, не пороги заказчика»
+- **observe_until:** 2026-12-21
+- **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4

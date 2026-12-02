@@ -14,6 +14,7 @@ import pytest
 import yaml
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.settled import SETTLED
 
 from ahrefs_cases.classify.rulesets import (
     active_ruleset,
@@ -103,7 +104,9 @@ async def test_without_stage_two_there_are_no_good_projects(db_session: AsyncSes
     projects = await _prepare(db_session, ["d0.example.com"], stage2=False)
     ruleset = await seed_thresholds(db_session)
 
-    decision = await classify_project(db_session, projects[0], ruleset, source=MetricSource.FIXTURE)
+    decision = await classify_project(
+        db_session, projects[0], ruleset, source=MetricSource.FIXTURE, today=SETTLED
+    )
 
     assert decision.group is Group.MEDIUM
     supporting = next(r for r in decision.reasons if r.subject == "good.supporting_required")
@@ -155,7 +158,9 @@ async def test_verdict_keeps_the_ruleset_version(db_session: AsyncSession) -> No
     projects = await _prepare(db_session, ["d0.example.com"])
     ruleset = await seed_thresholds(db_session)
 
-    decision = await classify_project(db_session, projects[0], ruleset, source=MetricSource.FIXTURE)
+    decision = await classify_project(
+        db_session, projects[0], ruleset, source=MetricSource.FIXTURE, today=SETTLED
+    )
     await db_session.flush()
 
     verdict = (await db_session.execute(select(Verdict))).scalars().one()
@@ -186,10 +191,10 @@ async def test_other_version_gives_its_own_verdict(db_session: AsyncSession) -> 
     await db_session.flush()
 
     lenient_decision = await classify_project(
-        db_session, projects[0], lenient, source=MetricSource.FIXTURE
+        db_session, projects[0], lenient, source=MetricSource.FIXTURE, today=SETTLED
     )
     strict_decision = await classify_project(
-        db_session, projects[0], strict, source=MetricSource.FIXTURE
+        db_session, projects[0], strict, source=MetricSource.FIXTURE, today=SETTLED
     )
     await db_session.flush()
 
@@ -204,7 +209,7 @@ async def test_classify_all_reports_distribution(db_session: AsyncSession) -> No
     await _prepare(db_session, ["d0.example.com", "d2.example.com", "d4.example.com"])
     await seed_thresholds(db_session)
 
-    report = await classify_all(db_session, source=MetricSource.FIXTURE)
+    report = await classify_all(db_session, source=MetricSource.FIXTURE, today=SETTLED)
 
     assert report.total == 3
     assert sum(report.by_group.values()) == 3
@@ -216,7 +221,9 @@ async def test_classified_project_changes_status(db_session: AsyncSession) -> No
     projects = await _prepare(db_session, ["d0.example.com"])
     ruleset = await seed_thresholds(db_session)
 
-    await classify_project(db_session, projects[0], ruleset, source=MetricSource.FIXTURE)
+    await classify_project(
+        db_session, projects[0], ruleset, source=MetricSource.FIXTURE, today=SETTLED
+    )
     await db_session.flush()
 
     assert projects[0].status is ProjectStatus.CLASSIFIED
@@ -231,8 +238,12 @@ async def test_reclassification_updates_not_duplicates(db_session: AsyncSession)
     projects = await _prepare(db_session, ["d0.example.com"])
     ruleset = await seed_thresholds(db_session)
 
-    await classify_project(db_session, projects[0], ruleset, source=MetricSource.FIXTURE)
-    await classify_project(db_session, projects[0], ruleset, source=MetricSource.FIXTURE)
+    await classify_project(
+        db_session, projects[0], ruleset, source=MetricSource.FIXTURE, today=SETTLED
+    )
+    await classify_project(
+        db_session, projects[0], ruleset, source=MetricSource.FIXTURE, today=SETTLED
+    )
     await db_session.flush()
 
     count = (await db_session.execute(select(func.count()).select_from(Verdict))).scalar_one()
@@ -251,7 +262,9 @@ async def test_verdict_records_the_source_it_was_computed_from(
     projects = await _prepare(db_session, ["d0.example.com"])
     ruleset = await seed_thresholds(db_session)
 
-    await classify_project(db_session, projects[0], ruleset, source=MetricSource.FIXTURE)
+    await classify_project(
+        db_session, projects[0], ruleset, source=MetricSource.FIXTURE, today=SETTLED
+    )
     await db_session.flush()
     verdict = (await db_session.execute(select(Verdict))).scalars().one()
     assert verdict.source is MetricSource.FIXTURE
@@ -259,7 +272,9 @@ async def test_verdict_records_the_source_it_was_computed_from(
     # Пересчёт по другому источнику перезаписывает вердикт **вместе с
     # источником**: иначе поле осталось бы от прошлого прогона и врало бы
     # именно там, где его завели.
-    await classify_project(db_session, projects[0], ruleset, source=MetricSource.LIVE)
+    await classify_project(
+        db_session, projects[0], ruleset, source=MetricSource.LIVE, today=SETTLED
+    )
     await db_session.flush()
     await db_session.refresh(verdict)
     assert verdict.source is MetricSource.LIVE
