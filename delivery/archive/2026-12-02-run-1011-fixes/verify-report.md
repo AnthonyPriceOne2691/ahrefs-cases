@@ -161,7 +161,7 @@ asserts_without_example: 0
 |---|---|
 | files_touched / loc_diff | 20 code (+139 process docs) / +733/-61 (net +672) |
 | commits | 3 |
-| time_to_accepted_spec | -0.4h |
+| time_to_accepted_spec | spec drafted, not yet accepted — вручную: скрипт дал «-0.4h», приняв за подпись коммит `1e8bdd7` (архив #74), который удалил прежний `STATUS.md` со строкой `human_ok_spec: yes` |
 | rework_after_done | 0 (handoff not declared yet) |
 | harness_hardened | yes — tests/settled.py (новый оракул), tests/test_period_edges.py (новый оракул), tests/test_ruleset_seed_note.py (новый оракул), tests/test_run_item_labels.py (новый оракул) |
 | implement_retries | MANUAL — fills from session log |
