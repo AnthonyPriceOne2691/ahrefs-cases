@@ -7,10 +7,10 @@
 - **kind:** bugfix
 - **repro_test:** tests/test_period_edges.py (M147–M150; M153 — tests/test_ruleset_seed_note.py)
 - **diagnosis:** n/a reason=причины названы до поставки разбором прогона 10.11 и замером 26.10: конец периода в будущем уходит в `date_to` как есть; окно точки А кончается 1-м числом (`scheme._shift_months`); заметка версии порогов зашита строкой в `classify/rulesets.py`
-- **phase:** implement
+- **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
-- **human_ok_spec:** deferred reason=владелец на связи через центр KPI; примеры отправлены на подпись at=2026-12-02 одной спекой, при разрезке 02.12 сюда ушли M147–M150 и M153 (M147 и M148 — без вердикта: он во второй поставке)
+- **human_ok_spec:** deferred reason=владелец на связи через центр KPI; примеры отправлены на подпись at=2026-12-02 одной спекой, при разрезке 02.12 сюда ушли M147–M150 и M153 (M147 и M148 — без вердикта: он во второй поставке); M149 дополнен 02.12 по проходу стенда (период, начавшийся в текущем месяце, и подпись на экране) — на подпись в новом виде
 - **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
@@ -28,6 +28,6 @@
 - **baseline_growth_waiver:** no
 - **waivers:** none
 - **observability:** 1
-- **observe_signal:** pending reason=заполняется на handoff; кандидат — первый прогон отдела после выкатки: ни одного «bad 'date_to'», окна точки А кончаются последним числом месяца; экран порогов подписывает версию `0.0.0-default` умолчаниями
-- **observe_until:** pending reason=заполняется на handoff
+- **observe_signal:** на проде после выкатки: в журнале первого прогона отдела ни одного «bad 'date_to'»; проекты, которым мерить ещё нечего, — «пропущен: мерить ещё рано» с причиной и 0 units; экран «Пороги» подписывает версию `0.0.0-default` «нейтральные умолчания, не пороги заказчика»
+- **observe_until:** 2026-12-21
 - **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4
