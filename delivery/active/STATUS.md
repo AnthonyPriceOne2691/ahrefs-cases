@@ -14,7 +14,7 @@
 - **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
-- **artifact_oracle:** n/a reason=PDF и вёрстка экранов не меняются; новое на карточке — справочные записи в объяснении вердикта (текст из данных) — проход на стенде
+- **artifact_oracle:** n/a reason=PDF и вёрстка экранов не меняются; новое на карточке — справочные записи в объяснении вердикта (текст из данных) — проход на стенде; PDF кейса сайта моложе периода, который поставка впервые даёт, пишет рост за весь период — находка вне объёма (verify-report), правка отдельной поставкой
 - **ci-oracles:** tooling
 - **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `run-1011-classify` поверх `run-1011-fixes` в том же дереве; основная копия остаётся на `main`
 - **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
