@@ -24,7 +24,7 @@
 
 ## Tasks
 
-- [ ] T1. Тесты M168 и M169 (`web/src/pages/__tests__/thresholds-edit.test.tsx`) — красные на коде базы.
-- [ ] T2. `EditSection`: успешное сохранение закрывает окно, отказ сохранения показывается в окне.
-- [ ] T3. Находка Z70 в `docs/FINDINGS.md`.
+- [x] T1. Тесты M168 и M169 (`web/src/pages/__tests__/thresholds-edit.test.tsx`) — красные на коде базы.
+- [x] T2. `EditSection`: успешное сохранение закрывает окно, отказ сохранения показывается в окне.
+- [x] T3. Находка Z70 в `docs/FINDINGS.md`.
 - [ ] T4. Проверка: vitest, tsc, eslint, prettier; стенд — сохранение и отказ в Chrome.
