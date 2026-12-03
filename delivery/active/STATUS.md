@@ -10,7 +10,7 @@
 - **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
-- **human_ok_spec:** deferred reason=владелец на связи через центр KPI; примеры M161–M167 уходят на подпись вместе с примерами поставок разбора 10.11
+- **human_ok_spec:** yes at=2026-12-03T13:02 by=human:anthony reason=примеры M161–M167 подписаны в тексте коммита `9437efb` — одной подписью владельца на все 23 примера разбора 10.11 (M147–M169), после кода и до слияния; слово владельца передал центр KPI, источник — чат центра
 - **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
