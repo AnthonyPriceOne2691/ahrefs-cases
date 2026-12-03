@@ -20,6 +20,7 @@ export interface GroupFields {
   growthAbsMin: Field;
   growthPctMax: Field;
   orHighPctLowAbs: boolean;
+  fromZeroAbsMin: Field;
   supportingRequired: number;
   refdomainsPctMin: Field;
   kwTop10PctMin: Field;
@@ -46,6 +47,7 @@ const EMPTY_GROUP: GroupFields = {
   growthAbsMin: '',
   growthPctMax: '',
   orHighPctLowAbs: false,
+  fromZeroAbsMin: '',
   supportingRequired: 0,
   refdomainsPctMin: '',
   kwTop10PctMin: '',
@@ -63,6 +65,7 @@ export function valuesFrom(payload: Record<string, unknown>): FormValues {
       growthAbsMin: field(source.growthAbsMin),
       growthPctMax: field(source.growthPctMax),
       orHighPctLowAbs: source.orHighPctLowAbs,
+      fromZeroAbsMin: field(source.fromZeroAbsMin),
       supportingRequired: source.supportingRequired ?? 0,
       refdomainsPctMin: field(source.refdomainsPctMin),
       kwTop10PctMin: field(source.kwTop10PctMin),
@@ -120,6 +123,8 @@ function applyGroup(target: Record<string, unknown>, fields: GroupFields): void 
   traffic.growth_abs_min = orNull(fields.growthAbsMin);
   traffic.growth_pct_max = orNull(fields.growthPctMax);
   traffic.or_high_pct_low_abs = fields.orHighPctLowAbs;
+  // Тоже `float | None`, но больше нуля: пусто — порога роста с нуля нет (Z69).
+  traffic.from_zero_abs_min = orNull(fields.fromZeroAbsMin);
   target.supporting_required = fields.supportingRequired;
   const supporting = target.supporting as Record<string, unknown>;
   supporting.refdomains_growth_pct_min = value(fields.refdomainsPctMin);

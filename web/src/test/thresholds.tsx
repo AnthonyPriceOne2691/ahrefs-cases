@@ -61,6 +61,21 @@ export const PAYLOAD = {
   guards: { end_vs_peak_min_pct: 0 },
 };
 
+/** Та же версия с порогом роста с нуля (Z69): числа условные, как в примерах спеки. */
+export const PAYLOAD_FROM_ZERO = {
+  ...PAYLOAD,
+  groups: {
+    good: {
+      ...PAYLOAD.groups.good,
+      org_traffic: { ...PAYLOAD.groups.good.org_traffic, from_zero_abs_min: 500 },
+    },
+    medium: {
+      ...PAYLOAD.groups.medium,
+      org_traffic: { ...PAYLOAD.groups.medium.org_traffic, from_zero_abs_min: 100 },
+    },
+  },
+};
+
 export function ruleset(version: string, isActive: boolean, payload: object = PAYLOAD, id = 1) {
   return {
     id,
