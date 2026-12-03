@@ -7,7 +7,7 @@
 - **kind:** feature
 - **repro_test:** tests/test_two_of_three.py (M170–M175, M177, M179), tests/test_units_profile.py (M178)
 - **diagnosis:** n/a reason=причина названа кодом: подтверждающих метрик у групп две (`rules._supporting`), `supporting_required` разбор ограничивает двумя (`thresholds.GroupRule`), а DR покупается после классификации (`DOMAIN_RATING_HISTORY.stage == 3`)
-- **phase:** implement
+- **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
 - **human_ok_spec:** deferred reason=подпись владельца — позже; примеры M170–M179 уходят на подпись до слияния
@@ -20,7 +20,7 @@
 - **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
 - **blockers:** none
 - **new_dependency:** none
-- **runtime_paths:** src/ahrefs_cases/collect/endpoints.py reason=DR переходит на шаг 2: что кандидат получает DR до классификации, а ступень кейса его не докупает, проверяется прогоном шага 2 и кейса на стенде (фикстурный провайдер, журнал расхода)
+- **runtime_paths:** src/ahrefs_cases/collect/endpoints.py <!-- DR переходит на шаг 2: что кандидат получает DR до классификации, а ступень кейса его не докупает, проверено прогоном шага 2 и кейса на стенде (фикстурный провайдер, журнал расхода) -->
 - **irreversible_surfaces:** none reason=схема базы не меняется, миграций нет; поле порогов необязательное — прежние версии разбираются как были; откат кода возвращает DR на ступень кейса, купленное остаётся в кэше
 - **model_surface:** n/a reason=модель не вызывается
 - **rule_enforcers:** n/a reason=model_surface не объявлена
