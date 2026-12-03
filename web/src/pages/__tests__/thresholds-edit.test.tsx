@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { forgetToken, rememberToken } from '../../api/client';
 import type { Call, Reply } from '../../test/thresholds';
-import { me, ruleset, server, showThresholds } from '../../test/thresholds';
+import { PAYLOAD_FROM_ZERO, me, ruleset, server, showThresholds } from '../../test/thresholds';
 
 const PREVIEW = {
   version: '2026-09-II',
@@ -130,6 +130,36 @@ describe('сохранение', () => {
     });
     // Непоказанное в форме переносится как есть, а не теряется.
     expect(payload.windows).toMatchObject({ point_a_months: 2, baseline: 'period' });
+  });
+});
+
+describe('рост с нуля', () => {
+  it('M166: поле заполнено значением основы, очищенное уходит null, число — числом', async () => {
+    const { calls } = server({
+      'GET /api/auth/me': ME_EDIT,
+      'GET /api/rulesets': { status: 200, body: [ruleset('2026-12-A', true, PAYLOAD_FROM_ZERO)] },
+      'POST /api/rulesets': SAVED,
+      'POST /api/rulesets/2026-09-II/preview': { status: 200, body: PREVIEW },
+    });
+
+    showThresholds();
+    await openForm();
+    const [хороший, средний] = screen.getAllByLabelText(
+      'Рост с нуля: прирост от, визитов (пусто — порога нет)',
+    );
+    if (!хороший || !средний) throw new Error('полей роста с нуля нет');
+    expect(хороший).toHaveValue('500');
+    expect(средний).toHaveValue('100');
+    await userEvent.clear(средний);
+    await userEvent.click(screen.getByRole('button', { name: /Сохранить версию/ }));
+
+    await waitFor(() => expect(calls.some((call) => call.method === 'POST')).toBe(true));
+    const saved = calls.find((call) => call.url === '/api/rulesets' && call.method === 'POST');
+    const payload = saved?.body?.payload as {
+      groups: Record<string, { org_traffic: Record<string, unknown> }>;
+    };
+    expect(payload.groups.good?.org_traffic.from_zero_abs_min).toBe(500);
+    expect(payload.groups.medium?.org_traffic.from_zero_abs_min).toBeNull();
   });
 });
 
