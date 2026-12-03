@@ -103,12 +103,12 @@ Verifier: human:anthony
   временной копией файла: 11 passed (выше).
 
 ## Verdict
-- [x] READY FOR HANDOFF — оракулы зелёные; ждёт подписи human:anthony (verifier) — примеров спеки (`human_ok_spec`)
-  и утверждений (ниже)
+- [x] READY FOR HANDOFF — оракулы зелёные; примеры спеки подписаны human:anthony 03.12.2026 13:02, текст на коммите
+  `c12794e` (`human_ok_spec`); утверждения ведут к ним (ниже)
 - [ ] NEED CONVERGE (new tasks)
 - [ ] BLOCKED
 
-asserts_reviewed_by: deferred reason=все утверждения ведут к примерам M151, M152, M154–M156, но примеры ещё не подписаны: подпись утверждений — вместе с подписью спеки, до слияния
+asserts_reviewed_by: n/a reason=все утверждения ведут к примерам M151, M152, M154–M156, а примеры подписаны владельцем 03.12.2026 13:02 (`human_ok_spec`)
 
 ## Assertion digest (ревью ожиданий, не кода)
 
@@ -153,7 +153,7 @@ M155	assert verdict.decided_at > old
 
 asserts_without_example: 0
 
-_Шаблон дайджеста говорит «подписал до кода», а примеры этой поставки ещё не подписаны: `asserts_reviewed_by` остаётся `deferred` (Verdict выше) до подписи владельца._
+_Шаблон дайджеста говорит «подписал до кода», а примеры этой поставки подписаны после кода — 03.12.2026 13:02, до слияния._
 
 ## Harness metrics (this shipment)
 
@@ -163,7 +163,7 @@ _Шаблон дайджеста говорит «подписал до кода
 |---|---|
 | files_touched / loc_diff | 25 code (+18 process docs) / +611/-88 (net +523) |
 | commits | 3 |
-| time_to_accepted_spec | spec drafted, not yet accepted — вручную: скрипт дал «n/a (no spec.md in history)», потому что `ddec4c3` перенёс прежнюю `active/` в архив и положил новую спеку тем же путём, и git видит правку (`M`), а не добавление |
+| time_to_accepted_spec | 19.3h — спека `ddec4c3` 02.12.2026 17:46, подпись 03.12.2026 13:02 (после кода, до слияния); вручную: скрипт ищет подпись в истории `STATUS.md` |
 | rework_after_done | 0 (handoff not declared yet) |
 | harness_hardened | yes — tests/test_period_points.py (новый оракул) |
 | implement_retries | MANUAL — fills from session log |
