@@ -7,7 +7,7 @@
 - **kind:** feature
 - **repro_test:** tests/test_supporting_from_zero.py (M180–M184)
 - **diagnosis:** n/a reason=причина названа кодом: ссылающиеся домены и ключи засчитываются только процентом (`rules._pct_check`), а от нуля процента нет (`deltas.delta_of`) — запись остаётся с пустым фактом, и карточка называет его «нет данных»
-- **phase:** plan
+- **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
 - **human_ok_spec:** deferred reason=примеры M180–M185 уходят владельцу на подпись до слияния, в чате сессии агента
