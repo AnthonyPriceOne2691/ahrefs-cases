@@ -13,7 +13,7 @@ Verifier: human:anthony
 | Полный сьют | `pytest -rs` (база `cases_run1011`) | 1048 passed, 14 skipped (4 мин 24 с) на `b37fde2` — последнем коммите тестов. Замер покрытия гоняет сьют сам и исход не проверяет (L264), поэтому сьют прогнан отдельно |
 | Покрытие изменённых файлов | `check_diff_coverage.sh` против `thresholds-window`, `COVERAGE_CORE=ctrace` (L246), на `b67dd88` — после него менялись только докстринги тестов и план | 8 изменённых файлов `src` — `cases/builder.py` 100 %, `classify/decision.py` 100 %, `classify/rules.py` 99,1 %, `classify/thresholds.py` 94,2 %, `collect/endpoints.py` 98,2 %, `collect/runner.py` 95,0 %, `config/ahrefs.py` 100 %, `workers/jobs.py` 91,8 %; цель 70 %, `STRICT=1` — выход 0 |
 | Статика | mypy (142 файла), ruff (`src`, `tests`; формат — 244 файла), lint-imports (2 контракта), длина файлов (`classify/rules.py` — 454 из 500, `cases/builder.py` — 500 из 500), tsc, eslint, prettier, хуки коммита, `extract_payload.py --check-local` | чисто; vitest — 26 файлов, 268 тестов |
-| Проверка поставки | `delivery_check.py --diff-base thresholds-window` | 0 ошибок; 2 предупреждения — примеры и утверждения ещё не подписаны (`human_ok_spec`, `asserts_reviewed_by`). Прогоны до этого нашли ещё три — форму поля `runtime_paths` (пояснение — в комментарий), неразобранный класс риска «интеграция» (ниже) и отметку времени у исполнения задетого пути: исправлено |
+| Проверка поставки | `delivery_check.py --diff-base thresholds-window` | 0 ошибок, 0 предупреждений — после подписи примеров 03.12.2026 15:19; до неё было 2 предупреждения: примеры и утверждения не подписаны (`human_ok_spec`, `asserts_reviewed_by`). Прогоны до этого нашли ещё три — форму поля `runtime_paths` (пояснение — в комментарий), неразобранный класс риска «интеграция» (ниже) и отметку времени у исполнения задетого пути: исправлено |
 
 ## Исполнение рисковых путей
 
@@ -115,12 +115,12 @@ at=2026-12-03T14:21 (шаг 1 и шаг 2 `dr-two`, прогоны №7 и №8)
   проверено своими тестами.
 
 ## Verdict
-- [x] READY FOR HANDOFF — оракулы зелёные; ждёт подписи human:anthony (verifier) — примеров спеки (`human_ok_spec`)
-  и утверждений (ниже)
+- [x] READY FOR HANDOFF — оракулы зелёные; примеры спеки подписаны human:anthony 03.12.2026 15:19, текст на коммите
+  `306b73e` (`human_ok_spec`); утверждения ведут к ним (ниже)
 - [ ] NEED CONVERGE (new tasks)
 - [ ] BLOCKED
 
-asserts_reviewed_by: deferred reason=примеры M170–M179 уходят владельцу на подпись до слияния; утверждения ведут к ним (дайджест ниже)
+asserts_reviewed_by: n/a reason=все утверждения ведут к примерам M170–M179, а примеры подписаны владельцем 03.12.2026 15:19 (`human_ok_spec`)
 
 ## Assertion digest (ревью ожиданий, не кода)
 
@@ -209,7 +209,7 @@ M176	expect(screen.queryByText(/в топ-3/)).not.toBeInTheDocument();
 
 asserts_without_example: 0
 
-_Шаблон дайджеста говорит «подписал до кода», а примеры этой поставки ещё не подписаны: `asserts_reviewed_by` остаётся `deferred` (Verdict выше) до подписи владельца._
+_Шаблон дайджеста говорит «подписал до кода», а примеры этой поставки подписаны после кода — 03.12.2026 15:19, до слияния._
 
 ## Harness metrics (this shipment)
 
@@ -219,7 +219,7 @@ _Шаблон дайджеста говорит «подписал до кода
 |---|---|
 | files_touched / loc_diff | 25 code (+17 process docs) / +818/-252 (net +566) |
 | commits | 7 |
-| time_to_accepted_spec | не подписана — спека `9bcaa4a` 03.12.2026 13:20; примеры M170–M179 уходят владельцу на подпись до слияния |
+| time_to_accepted_spec | 2.0h — спека `9bcaa4a` 03.12.2026 13:20, подпись 03.12.2026 15:19 (после кода, до слияния); вручную: скрипт ищет подпись в истории `STATUS.md` |
 | rework_after_done | 0 (handoff not declared yet) |
 | harness_hardened | yes — tests/test_two_of_three.py (новый оракул) |
 | implement_retries | 3 — хуки коммита тестов (формат, сложность и длина функций в тестах экрана); полный сьют — шесть прежних тестов держали DR на ступени кейса и состав шага 2; предел длины на коммите кода (`rules.py` 532 из 500 — типы вердикта в `decision.py`, `builder.py` 502 из 500) |
