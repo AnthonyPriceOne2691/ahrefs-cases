@@ -28,6 +28,7 @@ FACTS = BriefFacts(
     period=Period(start=date(2026, 5, 1), end=date(2026, 8, 1)),
     group=Group.GOOD,
     traffic_start=2487.0,
+    point_a_from=None,
 )
 
 

@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from ahrefs_cases.cases.format import percent
-from ahrefs_cases.cases.model import CaseData
+from ahrefs_cases.cases.model import CaseData, late_point_a
 from ahrefs_cases.export.brief_known import BriefFacts, known_for
 from ahrefs_cases.storage._enums import Metric
 from ahrefs_cases.storage.brief import (
@@ -156,6 +156,7 @@ def _facts(case: CaseData) -> BriefFacts:
         period=case.period,
         group=case.group,
         traffic_start=traffic.before if traffic is not None else None,
+        point_a_from=late_point_a(case.period, case.window_a),
     )
 
 

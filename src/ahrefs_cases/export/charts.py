@@ -324,9 +324,13 @@ def _start_mark(months: Sequence[date], period_start: date) -> tuple[str, Mark |
 
     Подпись возвращается наружу ещё и как препятствие: она стоит у верхней
     кромки, и высокая точка старта целилась бы ровно в неё.
+
+    Ось начинается позже старта (сайт моложе периода, Z67) — месяца старта на ней нет, и
+    пунктира нет: на первом месяце данных он назвал бы стартом не тот месяц. Месяц старта
+    называет подпись листа.
     """
     after = [month for month in months if month >= period_start]
-    if not after:
+    if not after or months[0] > period_start:
         return "", None
     x = _x(after[0], months)
     mark = Mark(x + 7, _TOP + 5, "старт работ", size=8, anchor="start", fill="#1c5cab")

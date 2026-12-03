@@ -1,0 +1,33 @@
+# Active delivery status
+
+- **slug:** run-1011-classify
+- **stack:** delivery@2.00, cqg@2.55, okf@1.19
+- **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
+- **class:** M
+- **kind:** bugfix
+- **repro_test:** tests/test_period_points.py (M151, M152, M154–M156)
+- **diagnosis:** n/a reason=причины названы до поставки разбором прогона 10.11: точка Б вердикта стоит на конце периода из файла, хотя сбор покупает по последний полный месяц; точка А берётся строго от старта работ (`points.point_a`), и у сайта моложе периода она пуста; сверка кейса (`cases.builder.numbers_mismatch`) пересчитывает точки по краям периода
+- **phase:** verify
+- **builder:** agent:claude
+- **verifier:** human:anthony
+- **human_ok_spec:** yes at=2026-12-03T13:02 by=human:anthony reason=примеры M151, M152, M154–M156 подписаны в тексте коммита `c12794e` — одной подписью владельца на все 23 примера разбора 10.11 (M147–M169), после кода и до слияния; слово владельца — вне репозитория
+- **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
+- **shape-oracles:** cqg-deployed
+- **behavior-oracles:** tests-present
+- **artifact_oracle:** n/a reason=PDF и вёрстка экранов не меняются; новое на карточке — справочные записи в объяснении вердикта (текст из данных) — проход на стенде; PDF кейса сайта моложе периода, который поставка впервые даёт, пишет рост за весь период — находка вне объёма (verify-report), правка отдельной поставкой
+- **ci-oracles:** tooling
+- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `run-1011-classify` поверх `run-1011-fixes` в том же дереве; основная копия остаётся на `main`
+- **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
+- **blockers:** none
+- **new_dependency:** none
+- **runtime_paths:** none reason=Ahrefs не вызывается: классификация и сверка кейса читают купленные ряды
+- **irreversible_surfaces:** none reason=схема базы не меняется, миграций нет; пересчёт переписывает `decided_at` вердикта — время решения, а не данные заказчика; откат кода возвращает прежние границы точек
+- **model_surface:** n/a reason=модель не вызывается
+- **rule_enforcers:** n/a reason=model_surface не объявлена
+- **canon_drift_waiver:** no
+- **baseline_growth_waiver:** no
+- **waivers:** none
+- **observability:** 1
+- **observe_signal:** на проде после выкатки и пересборки: у проектов, чей период работ ещё идёт, в объяснении вердикта на карточке — «период работ ещё идёт: посчитано по …»; сайты моложе периода — вердикт по порогам со справкой «история начинается позже старта работ», а не «данных не хватает»; в журнале сборки кейсов ни одного «вердикт не про эти данные» у вердиктов, пересчитанных после выкатки
+- **observe_until:** 2026-12-24
+- **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4

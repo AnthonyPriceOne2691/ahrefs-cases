@@ -331,6 +331,49 @@ def test_card_and_sheet_substitute_the_same(
     assert "department" not in card["brief_known"]
 
 
+@pytest.fixture
+def young_verdict(project_id: int, writer: Callable[[Ask], Any]) -> None:
+    """Вердикт сайта моложе периода: точка А — от первого месяца истории, 09.2025 (Z67)."""
+
+    async def _add(session: AsyncSession) -> None:
+        ruleset = await active_ruleset(session)
+        session.add(
+            db.Verdict(
+                project_id=project_id,
+                ruleset_id=ruleset.id,
+                group=Group.MEDIUM,
+                score=1.0,
+                reasons={"checks": []},
+                point_a=_point("2025-09-01", 2487.0),
+                point_b=_point("2025-12-01", 5120.0),
+                source=MetricSource.FIXTURE,
+            )
+        )
+
+    writer(_add)
+
+
+def test_card_and_sheet_name_the_month_of_point_a_of_a_young_site(
+    client: TestClient, young_verdict: None, project_id: int, writer: Callable[[Ask], Any]
+) -> None:
+    """M160: у сайта моложе периода карточка и лист называют месяц точки А одним правилом (L258)."""
+    known = _card(client, project_id)["brief_known"]
+
+    async def _sheet(session: AsyncSession) -> str:
+        project = await session.get(db.Project, project_id)
+        stmt = select(db.Verdict).where(db.Verdict.project_id == project_id)
+        found = (await session.execute(stmt)).scalars().one()
+        assert project is not None
+        case = build_case(project, VerdictView.of(found, "проверка"), {})
+        rows = {row.label: row.value for section in brief_sections(case) for row in section.rows}
+        return rows["Вид проекта"]
+
+    assert known["project_kind"] == (
+        "Рост существующего сайта (трафик в 09.2025, первом месяце данных Ahrefs, — 2\u00a0487)"
+    )
+    assert writer(_sheet) == known["project_kind"]
+
+
 def test_prepared_by_is_whoever_saved_the_brief(
     client: TestClient, project_id: int, caplog: pytest.LogCaptureFixture
 ) -> None:
