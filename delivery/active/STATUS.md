@@ -10,7 +10,7 @@
 - **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
-- **human_ok_spec:** n/a reason=класс S (§2.2): mini-spec в tasks.md; примеры M168–M169 уходят владельцу вместе с примерами поставок разбора 10.11
+- **human_ok_spec:** n/a reason=класс S (§2.2): mini-spec в tasks.md; примеры M168–M169 всё равно подписаны — at=2026-12-03T13:02 by=human:anthony, текст на коммите `dc19406`, одной подписью с примерами разбора 10.11; слово владельца передал центр KPI, источник — чат центра
 - **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
