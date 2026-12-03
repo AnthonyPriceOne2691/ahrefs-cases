@@ -94,6 +94,7 @@ function EditWindow({
   opened,
   values,
   saving,
+  error,
   onClose,
   onChange,
   onSave,
@@ -102,6 +103,7 @@ function EditWindow({
   opened: boolean;
   values: FormValues | null;
   saving: boolean;
+  error: string | null;
   onClose: () => void;
   onChange: (patch: Partial<FormValues>) => void;
   onSave: (values: FormValues) => void;
@@ -120,6 +122,8 @@ function EditWindow({
         {values && (
           <FormBlock values={values} saving={saving} onChange={onChange} onSave={onSave} />
         )}
+        {/* Отказ сохранения — в окне: на странице под затемнением его не видно (Z70). */}
+        <Failure text={error} />
       </Stack>
     </Modal>
   );
@@ -151,6 +155,9 @@ export function EditSection({ base, onChanged }: { base: RulesetRow; onChanged: 
       setRecalcReport(null);
     },
     onSuccess: ({ row, preview: report }) => {
+      // Окно закрывается: последствия и «Применить версию» — на странице, под ним
+      // их не видно (Z70). Тот же признак, что у крестика, — снятие запоминается (L182).
+      setEditing(false);
       setSaved(row.version);
       setActive(row.is_active);
       setPreview(report);
@@ -195,12 +202,13 @@ export function EditSection({ base, onChanged }: { base: RulesetRow; onChanged: 
         opened={editing}
         values={values}
         saving={save.isPending}
+        error={error}
         onClose={() => setEditing(false)}
         onChange={(patch) => setValues(values === null ? null : { ...values, ...patch })}
         onSave={(form) => save.mutate(form)}
       />
 
-      <Failure text={error} />
+      {!editing && <Failure text={error} />}
 
       {saved && (
         <ApplyPanel

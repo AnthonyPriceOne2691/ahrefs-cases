@@ -6,7 +6,7 @@
  * один шаг, они переложили бы всю базу по группам до того, как кто-то посмотрел
  * последствия.
  */
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -288,6 +288,56 @@ describe('применение и пересчёт', () => {
 
     expect(await screen.findByText(/пересчитано проектов: 10/)).toBeInTheDocument();
   });
+});
+
+describe('результат сохранения не под окном', () => {
+  /** jsdom не знает, что под затемнением окна ничего не видно: прежние проверки
+   *  находили и предпросмотр, и отказ где угодно в документе — и были зелёными,
+   *  пока человек на стенде не видел ни того ни другого (Z70). Поэтому здесь
+   *  спрашивается слой: окна нет — или текст внутри окна. */
+  it('M168: сохранение прошло — окна нет, на экране плашка, предпросмотр и «Применить версию»', async () => {
+    server({
+      'GET /api/auth/me': ME_EDIT,
+      'GET /api/rulesets': LIST,
+      'POST /api/rulesets': SAVED,
+      'POST /api/rulesets/2026-09-II/preview': { status: 200, body: PREVIEW },
+    });
+
+    showThresholds();
+    await openForm();
+    await userEvent.click(screen.getByRole('button', { name: /Сохранить версию/ }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(await screen.findByText(/сохранена и пока/)).toBeInTheDocument();
+    expect(await screen.findByText(/alpha.example: средний → хороший/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Применить версию' })).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      409,
+      'версия 2026-09-II уже есть: правка порогов — это новая версия',
+      /уже есть: правка порогов/,
+    ],
+    [422, 'groups.good.org_traffic.growth_pct_min: значение должно быть числом', /growth_pct_min/],
+  ])(
+    'M169: отказ %i — окно открыто, введённое на месте, причина отказа в окне',
+    async (status, detail, text) => {
+      server({
+        'GET /api/auth/me': ME_EDIT,
+        'GET /api/rulesets': LIST,
+        'POST /api/rulesets': { status, body: { detail } },
+      });
+
+      showThresholds();
+      await openForm();
+      await userEvent.click(screen.getByRole('button', { name: /Сохранить версию/ }));
+
+      const dialog = await screen.findByRole('dialog');
+      expect(await within(dialog).findByText(text)).toBeInTheDocument();
+      expect(within(dialog).getByLabelText('Имя версии')).toHaveValue('2026-09-II');
+    },
+  );
 });
 
 describe('окно правки не закрывается само', () => {
