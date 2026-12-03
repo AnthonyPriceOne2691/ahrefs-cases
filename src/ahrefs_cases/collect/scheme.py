@@ -19,9 +19,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from enum import StrEnum
 
 from ahrefs_cases.collect.endpoints import EndpointSpec
@@ -125,12 +125,48 @@ class SchemeChoice:
         return min(self.units_full_history, self.units_two_points)
 
 
+def measured_end(period_end: date, today: date) -> date:
+    """Последний день, по который период можно мерить сегодня (Z65).
+
+    Конец периода из файла бывает позже дня прогона — кампания ещё идёт.
+    `date_to` в будущем Ahrefs не принимает (`400 bad 'date_to'`, прогон 10.11),
+    а текущий месяц отдаёт **неполным**: значение месяца при `date_to` внутри
+    него — на этот день, тот же обрез, что у окна на 1-е число (Z66). Поэтому
+    мерим по последнему полному месяцу до сегодняшнего дня, а не по сегодня.
+
+    Одна функция на смету, сбор и классификацию: разойдись они, смета купила бы
+    одно, а вердикт спросил бы другое.
+    """
+    return min(period_end, date(today.year, today.month, 1) - timedelta(days=1))
+
+
+def not_started(period_start: date, period_end: date, today: date) -> bool:
+    """Мерить нечего: ни одного полного месяца работ до сегодняшнего дня (M149).
+
+    Окно такого проекта перевернулось бы (`Window.__post_init__`, урок L26),
+    поэтому вопрос задаётся **до** выбора схемы, а не ловится исключением.
+    """
+    return period_start > measured_end(period_end, today)
+
+
+def not_started_reason(period_start: date, today: date) -> str:
+    """Почему мерить нечего — словами: работы впереди или идёт первый, ещё не полный месяц."""
+    start = f"{period_start:%d.%m.%Y}"
+    if period_start > today:
+        return f"работы ещё не начались: начало периода {start}"
+    return (
+        f"полного месяца работ ещё нет: начало периода {start}, мерить можно после "
+        f"{month_end(period_start):%d.%m.%Y}"
+    )
+
+
 def history_span(
     *,
     period_start: date,
     period_end: date,
     windows: PointWindows,
     max_history_months: int,
+    today: date,
 ) -> Window:
     """Весь отрезок, который проект вообще может купить по этому периоду.
 
@@ -141,10 +177,11 @@ def history_span(
     с первым на первой же правке глубины истории — и перенос начал бы отдавать
     месяцы за пределами периода, растягивая серию и создавая в ней дыры.
     """
-    floor = _shift_months(period_end, -max_history_months)
+    end = measured_end(period_end, today)
+    floor = _shift_months(end, -max_history_months)
     return Window(
         date_from=max(_shift_months(period_start, -windows.baseline_months), floor),
-        date_to=period_end,
+        date_to=end,
     )
 
 
@@ -156,6 +193,7 @@ def choose_scheme(
     windows: PointWindows,
     max_history_months: int,
     mode: CollectSchemeMode,
+    today: date,
 ) -> SchemeChoice:
     """Как собирать один проект. Решение возвращается с обеими ценами и причиной.
 
@@ -183,27 +221,33 @@ def choose_scheme(
         period_end=period_end,
         windows=windows,
         max_history_months=max_history_months,
+        today=today,
     )
-    floor = _shift_months(period_end, -max_history_months)
+    end = full.date_to
+    floor = _shift_months(end, -max_history_months)
     lead_from = full.date_from
     purchased = max(windows.point_months, spec.rows_under_minimum())
     # Конец окна точки А считается от **двух** якорей: от старта работ (там его
     # ждёт `classify/points.py`) и от начала самого окна, если глубина истории
     # сдвинула его вперёд. Без второго якоря окно переворачивалось на проектах
     # длиннее доступной истории — см. `Window.__post_init__`.
+    # Конец окна точки А — **последнее число** месяца (Z66): на 1-е Ahrefs отдаёт
+    # последний месяц окна за один день, а цена та же — строк столько же.
     point_a = Window(
         date_from=lead_from,
         date_to=min(
-            max(
-                _shift_months(period_start, purchased - 1),
-                _shift_months(lead_from, purchased - 1),
+            month_end(
+                max(
+                    _shift_months(period_start, purchased - 1),
+                    _shift_months(lead_from, purchased - 1),
+                )
             ),
-            period_end,
+            end,
         ),
     )
     point_b = Window(
-        date_from=max(_shift_months(period_end, -(purchased - 1)), floor),
-        date_to=period_end,
+        date_from=max(_shift_months(end, -(purchased - 1)), floor),
+        date_to=end,
     )
 
     units_full = spec.estimate_units(full.rows)
@@ -357,6 +401,59 @@ def breakdown(
         units_if_auto=sum(choice.units_cheapest for choice in choices.values()),
         units_if_history=sum(choice.units_full_history for choice in choices.values()),
     )
+
+
+def month_end(day: date) -> date:
+    """Последнее число месяца, в котором лежит `day`.
+
+    Конец любого окна, кроме конца периода из файла, ставится сюда (Z66):
+    `date_to` на 1-е число Ahrefs читает как «месяц по его первый день» —
+    замер 26.10.2026, ключей на десятую часть меньше при той же цене.
+    """
+    return _shift_months(day, 1) - timedelta(days=1)
+
+
+def span_end(last_month: date, window_to: date | None) -> date:
+    """Конец отрезка, вырезанного из окна: последнее число его месяца (Z66).
+
+    Отрезки (`month_spans`, `cache.missing_span`) считаются первыми числами
+    месяцев, и на 1-е Ahrefs отдаёт последний месяц за один день. Дальше конца
+    исходного окна отрезок не тянется: тот кончается концом измерения
+    (`measured_end`).
+    """
+    end = month_end(last_month)
+    return end if window_to is None else min(end, window_to)
+
+
+def months_of(window_from: date, window_to: date) -> list[date]:
+    """Месяцы окна включительно — та же арифметика, что у цены запроса."""
+    months: list[date] = []
+    cursor = window_from.replace(day=1)
+    last = window_to.replace(day=1)
+    while cursor <= last:
+        months.append(cursor)
+        cursor = _shift_months(cursor, 1)
+    return months
+
+
+def month_spans(months: Sequence[date]) -> list[tuple[date, date]]:
+    """Подряд идущие месяцы — отрезками. Дыра внутри режет отрезок надвое.
+
+    Просить один отрезок от первого месяца до последнего было бы проще и
+    дороже: середина, купленная соседней кампанией, покупалась бы заново — то
+    есть ровно то, ради чего план и ведёт реестр заказанных месяцев.
+    """
+    if not months:
+        return []
+    spans: list[tuple[date, date]] = []
+    start = previous = months[0]
+    for month in months[1:]:
+        if month != _shift_months(previous, 1):
+            spans.append((start, previous))
+            start = month
+        previous = month
+    spans.append((start, previous))
+    return spans
 
 
 def _shift_months(anchor: date, months: int) -> date:

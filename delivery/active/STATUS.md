@@ -1,31 +1,33 @@
 # Active delivery status
 
-- **slug:** brief-auto-list
+- **slug:** run-1011-fixes
 - **stack:** delivery@2.00, cqg@2.55, okf@1.19
 - **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
 - **class:** M
-- **kind:** feature
+- **kind:** bugfix
+- **repro_test:** tests/test_period_edges.py (M147–M150; M153 — tests/test_ruleset_seed_note.py)
+- **diagnosis:** n/a reason=причины названы до поставки разбором прогона 10.11 и замером 26.10: конец периода в будущем уходит в `date_to` как есть; окно точки А кончается 1-м числом (`scheme._shift_months`); заметка версии порогов зашита строкой в `classify/rulesets.py`
 - **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
-- **human_ok_spec:** yes at=2026-10-14 by=human:anthony (14.10: «добавь на фронте на проде список полей, которые теперь у нас автоматически заполняются, которые вчера делали»; на вопрос, где, — «В блоке брифа, списком»; затем «пересобрал кейсы, но когда захожу в бриф, то там поля, которые должны быть заполнены автоматически, — не заполнены», «вопрос не столько в пачке, сколько именно в карточке, когда на фронте заходишь»; значения проекта в списке и подписи формы — вывод агента из второго сообщения; примеры M144–M146 выведены агентом)
-- **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2); класс M — по объёму: источник подстановки рядом с правилом, каталог, карточка, форма и тесты
+- **human_ok_spec:** yes at=2026-12-03T13:02 by=human:anthony reason=примеры M147–M150, M153 подписаны в тексте коммита `7aaaea9` — одной подписью владельца на все 23 примера разбора 10.11 (M147–M169), после кода и до слияния; слово владельца передал центр KPI, источник — чат центра
+- **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
-- **artifact_oracle:** n/a reason=PDF не меняется — меняется экран карточки и формы; экран проверяется в Chrome на стенде
+- **artifact_oracle:** n/a reason=PDF и вёрстка экранов не меняются; новое на экране — подпись исхода в журнале прогона (`status.ts`, её держит тест подписей) и текст подписи версии порогов (данные) — проход на стенде
 - **ci-oracles:** tooling
-- **worktree:** single reason=один исполнитель в основной копии
+- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); основная копия остаётся на `main`
 - **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
 - **blockers:** none
 - **new_dependency:** none
-- **runtime_paths:** web/src/pages/card/Brief*.tsx <!-- одна поверхность — блок брифа на карточке: просмотр (`Brief.tsx`) и форма (`BriefForm.tsx`) внутри него; vitest на подменном сервере, глазами — Chrome на стенде -->
-- **irreversible_surfaces:** none reason=миграций нет; подстановка не пишется в бриф — форма показывает её подписью
+- **runtime_paths:** none reason=сбор исполняется фикстурным провайдером в тестах; живой Ahrefs — только прогоном отдела на проде
+- **irreversible_surfaces:** none reason=миграция 5a0e96d68001 откатывается на ступень: подпись версии `0.0.0-default` возвращается прежней; значение `SKIPPED_NOT_STARTED` в перечне исходов остаётся (`DROP VALUE` в Postgres нет), откаченный код его не пишет — как у 7b21c4e9d0a3; выкатка — по docs/PROD.md после бэкапа базы, ssh на прод открывает палец владельца
 - **model_surface:** n/a reason=модель не вызывается
 - **rule_enforcers:** n/a reason=model_surface не объявлена
 - **canon_drift_waiver:** no
 - **baseline_growth_waiver:** no
 - **waivers:** none
 - **observability:** 1
-- **observe_signal:** на проде после выкатки: карточка проекта с пустым брифом показывает «Сервис заполняет сам» со значениями проекта (у jupid.com — 7 пунктов, «Кто подготовил» и «Бюджет» серым) и «Остальные 12 пунктов заполняет специалист»; в форме «Заполнить бриф» у этих пунктов в самом поле «Сервис подставит: …» вместо «не выбрано»
-- **observe_until:** 2026-10-28
+- **observe_signal:** на проде после выкатки: в журнале первого прогона отдела ни одного «bad 'date_to'»; проекты, которым мерить ещё нечего, — «пропущен: мерить ещё рано» с причиной и 0 units; экран «Пороги» подписывает версию `0.0.0-default` «нейтральные умолчания, не пороги заказчика»
+- **observe_until:** 2026-12-21
 - **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4

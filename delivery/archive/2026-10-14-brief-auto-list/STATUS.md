@@ -1,0 +1,31 @@
+# Active delivery status
+
+- **slug:** brief-auto-list
+- **stack:** delivery@2.00, cqg@2.55, okf@1.19
+- **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
+- **class:** M
+- **kind:** feature
+- **phase:** verify
+- **builder:** agent:claude
+- **verifier:** human:anthony
+- **human_ok_spec:** yes at=2026-10-14 by=human:anthony (14.10: «добавь на фронте на проде список полей, которые теперь у нас автоматически заполняются, которые вчера делали»; на вопрос, где, — «В блоке брифа, списком»; затем «пересобрал кейсы, но когда захожу в бриф, то там поля, которые должны быть заполнены автоматически, — не заполнены», «вопрос не столько в пачке, сколько именно в карточке, когда на фронте заходишь»; значения проекта в списке и подписи формы — вывод агента из второго сообщения; примеры M144–M146 выведены агентом)
+- **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2); класс M — по объёму: источник подстановки рядом с правилом, каталог, карточка, форма и тесты
+- **shape-oracles:** cqg-deployed
+- **behavior-oracles:** tests-present
+- **artifact_oracle:** n/a reason=PDF не меняется — меняется экран карточки и формы; экран проверяется в Chrome на стенде
+- **ci-oracles:** tooling
+- **worktree:** single reason=один исполнитель в основной копии
+- **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
+- **blockers:** none
+- **new_dependency:** none
+- **runtime_paths:** web/src/pages/card/Brief*.tsx <!-- одна поверхность — блок брифа на карточке: просмотр (`Brief.tsx`) и форма (`BriefForm.tsx`) внутри него; vitest на подменном сервере, глазами — Chrome на стенде -->
+- **irreversible_surfaces:** none reason=миграций нет; подстановка не пишется в бриф — форма показывает её подписью
+- **model_surface:** n/a reason=модель не вызывается
+- **rule_enforcers:** n/a reason=model_surface не объявлена
+- **canon_drift_waiver:** no
+- **baseline_growth_waiver:** no
+- **waivers:** none
+- **observability:** 1
+- **observe_signal:** на проде после выкатки: карточка проекта с пустым брифом показывает «Сервис заполняет сам» со значениями проекта (у jupid.com — 7 пунктов, «Кто подготовил» и «Бюджет» серым) и «Остальные 12 пунктов заполняет специалист»; в форме «Заполнить бриф» у этих пунктов в самом поле «Сервис подставит: …» вместо «не выбрано»
+- **observe_until:** 2026-10-28
+- **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4
