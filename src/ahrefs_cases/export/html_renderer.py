@@ -50,7 +50,13 @@ POINTS_NOTE = (
 
 ATTRIBUTION = "Динамика показана за период работ: рост после старта работ."
 """Атрибуция результата. Формулировка юридическая, а не стилистическая:
-«благодаря работам» утверждает причинно-следственную связь, которой у нас нет."""
+«благодаря работам» утверждает причинно-следственную связь, которой у нас нет.
+Стоит на листе, пока данные покрывают период; короче — `attribution` говорит почему."""
+
+LATE_START = "с первого месяца данных Ahrefs, а не от старта работ ({start:%m.%Y})"
+ONGOING = "по последний полный месяц: период работ ещё идёт"
+"""Почему динамика показана не за весь период работ (Z65, Z67). Даты отрезка — в шапке листа,
+здесь — причина и месяц старта, которого на рисунке нет."""
 
 NDA_WARNING = "Непубличный проект (NDA): домен и название клиента в тексте кейса не раскрывать."
 """Предупреждение копирайтеру в шапке брифа (команда агентства 07.10.2026): домен лист
@@ -83,7 +89,8 @@ def render_html(case: CaseData, *, templates_dir: Path | None = None) -> str:
         colors=SUBJECT_COLORS,
         footnote=DATA_FOOTNOTE,
         points_note=POINTS_NOTE,
-        attribution=ATTRIBUTION,
+        attribution=attribution(case),
+        shown=case.shown,
         sections=brief_sections(case),
         empty=EMPTY,
         nda_warning=NDA_WARNING,
@@ -97,6 +104,23 @@ def render_html(case: CaseData, *, templates_dir: Path | None = None) -> str:
         links_note=LINKS_NOTE,
         screens=screens(case),
     )
+
+
+def attribution(case: CaseData) -> str:
+    """Подпись внизу листа: за какой отрезок показана динамика.
+
+    Отрезок данных — период работ: прежняя `ATTRIBUTION`. Короче — одна или две причины:
+    данные Ahrefs начинаются позже старта (сайт моложе периода), период ещё идёт.
+    """
+    shown, period = case.shown, case.period
+    reasons = []
+    if shown.start != period.start:
+        reasons.append(LATE_START.format(start=period.start))
+    if shown.end != period.end:
+        reasons.append(ONGOING)
+    if not reasons:
+        return ATTRIBUTION
+    return f"Динамика показана {', и '.join(reasons)}."
 
 
 def screens(case: CaseData) -> list[dict[str, str]]:

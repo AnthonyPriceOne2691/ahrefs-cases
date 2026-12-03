@@ -31,7 +31,7 @@ from ahrefs_cases.api.schemas import (
     VerdictView,
 )
 from ahrefs_cases.cases.builder import chart_series
-from ahrefs_cases.cases.model import CASE_SUBJECTS, SUBJECT_LABELS, Period
+from ahrefs_cases.cases.model import CASE_SUBJECTS, SUBJECT_LABELS, Period, late_point_a
 from ahrefs_cases.classify.deltas import delta_of
 from ahrefs_cases.classify.points import window_from
 from ahrefs_cases.classify.rules import SUPPORTING_METRICS
@@ -157,7 +157,12 @@ async def project_card(
         # вердикта, а не пишется здесь второй раз.
         source_mismatch=(source_mismatch(verdict.source, shown) if verdict is not None else None),
         brief=dict(project.brief or {}),
-        brief_known=known_for(_brief_facts(project, view), project.brief or {}),
+        brief_known=known_for(
+            _brief_facts(
+                project, view, _window(verdict.point_a if verdict else None, forward=True)
+            ),
+            project.brief or {},
+        ),
         geo_note=rows_note(project.geo, await bought_countries(session, project.id, shown)),
     )
 
@@ -339,23 +344,26 @@ def _row(project: Project, verdict: Verdict | None) -> ProjectRow:
     )
 
 
-def _brief_facts(project: Project, verdict: VerdictView | None) -> BriefFacts:
+def _brief_facts(project: Project, verdict: VerdictView | None, window_a: list[date]) -> BriefFacts:
     """Факты проекта для подстановки брифа — те же, что лист берёт из кейса.
 
     Трафик на старте — «было» строки трафика в таблице А → Б этой же карточки, а не
     свой разбор точки: вид проекта судится по точке А вердикта, тем числом, что
     человек видит рядом и что стоит в листе (L41). Нет вердикта — нет ни группы, ни
-    трафика, и подстановки по ним тоже нет.
+    трафика, и подстановки по ним тоже нет. Месяц точки А — по окну записанного
+    вердикта тем же правилом, что у листа (`late_point_a`, L258).
     """
     rows = verdict.comparison if verdict is not None else []
     traffic = next((row.before for row in rows if row.subject == Metric.ORG_TRAFFIC.value), None)
+    period = Period(start=project.period_start, end=project.period_end)
     return BriefFacts(
         niche=project.niche,
         work_volume=project.work_volume,
         service=project.service_type,
-        period=Period(start=project.period_start, end=project.period_end),
+        period=period,
         group=Group(verdict.group) if verdict is not None else None,
         traffic_start=traffic,
+        point_a_from=late_point_a(period, window_a),
     )
 
 

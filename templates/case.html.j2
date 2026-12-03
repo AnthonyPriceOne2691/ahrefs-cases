@@ -276,8 +276,8 @@
   </div>
   <div class="masthead__aside">
     <div class="masthead__kicker">Динамика</div>
-    <div class="masthead__period">{{ case.period.months }} мес.</div>
-    <div>{{ case.period.start.strftime("%m.%Y") }} — {{ case.period.end.strftime("%m.%Y") }}</div>
+    <div class="masthead__period">{{ shown.months }} мес.</div>
+    <div>{{ shown.start.strftime("%m.%Y") }} — {{ shown.end.strftime("%m.%Y") }}</div>
   </div>
 </header>
 
@@ -287,7 +287,7 @@
   <div class="hero__body">
     <div class="hero__label">{{ hero.label }}</div>
     <div class="hero__detail">
-      {{ hero.before | num }} → {{ hero.after | num }} за {{ case.period.months }} мес.
+      {{ hero.before | num }} → {{ hero.after | num }} за {{ shown.months }} мес.
     </div>
   </div>
 </section>
