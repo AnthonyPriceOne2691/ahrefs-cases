@@ -7,7 +7,7 @@
 - **kind:** bugfix
 - **repro_test:** web/src/pages/__tests__/thresholds-edit.test.tsx (M168, M169)
 - **diagnosis:** n/a reason=причина названа кодом: `EditSection` рисует `ApplyPanel` и `Failure` вне `EditWindow`, а успешное сохранение окно не закрывает (`save.onSuccess`)
-- **phase:** implement
+- **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
 - **human_ok_spec:** n/a reason=класс S (§2.2): mini-spec в tasks.md; примеры M168–M169 уходят владельцу вместе с примерами поставок разбора 10.11
