@@ -202,16 +202,19 @@ def test_case_is_deterministic() -> None:
 
 
 def test_metric_bought_after_the_verdict_is_reported_as_stale() -> None:
-    """E7: ступень кейса покупает DR **после** классификации.
+    """E7: ступень кейса покупает стоимость трафика **после** классификации.
 
     Числа в базе есть, в точках вердикта их нет — и кейс их не покажет, потому
-    что берёт числа из вердикта. Молчать об этом нельзя: кейс без строки про DR
-    выглядит просто кейсом. Лечится бесплатным `classify`.
+    что берёт числа из вердикта. Молчать об этом нельзя: кейс без строки про
+    стоимость трафика выглядит просто кейсом. Лечится бесплатным `classify`.
+    До 03.12.2026 примером здесь был DR — теперь он покупается на шаге 2, до
+    вердикта (M177).
     """
     verdict = _verdict_view({"org_traffic": 1000.0}, {"org_traffic": 2000.0})
     traffic = {Metric.ORG_TRAFFIC: {PERIOD_START: 1000.0, PERIOD_END: 2000.0}}
+    cost = {Metric.ORG_COST: {PERIOD_END: 600.0}}
 
-    assert stale_subjects(verdict, traffic | {Metric.DR: {PERIOD_END: 60.0}}) == (Metric.DR.value,)
+    assert stale_subjects(verdict, traffic | cost) == (Metric.ORG_COST.value,)
     assert stale_subjects(verdict, traffic) == ()
 
 
@@ -504,17 +507,17 @@ def test_metric_bought_after_the_verdict_is_not_a_mismatch() -> None:
 
     Сверка смотрит на метрики, которые в вердикте **есть**. Считай она
     расхождением всякую разницу между вердиктом и рядами, нормальный порядок
-    прогона (ступень кейса докупает DR после классификации) не давал бы ни
-    одного кейса.
+    прогона (ступень кейса докупает стоимость трафика после классификации) не
+    давал бы ни одного кейса.
     """
     verdict = _verdict_view({"org_traffic": 1000.0}, {"org_traffic": 2000.0})
     series = {
         Metric.ORG_TRAFFIC: MATCHING_SERIES,
-        Metric.DR: dict.fromkeys(LAST_HALF, 60.0),
+        Metric.ORG_COST: dict.fromkeys(LAST_HALF, 600.0),
     }
 
     assert numbers_mismatch(_project(), verdict, series, Windows()) is None
-    assert stale_subjects(verdict, series) == (Metric.DR.value,)
+    assert stale_subjects(verdict, series) == (Metric.ORG_COST.value,)
 
 
 def test_period_moved_after_the_verdict_stops_the_case() -> None:

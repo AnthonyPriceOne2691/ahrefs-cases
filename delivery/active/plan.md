@@ -14,8 +14,8 @@
    объясняет пустой факт тем же журналом расхода (Z25).
 3. **DR на шаге 2** (`collect/endpoints.py`). `DOMAIN_RATING_HISTORY.stage = 2` без флага — must-have и теперь часть
    правил. Схему выбирает цена (история 50 units против 100 за две точки). Ступень кейса его больше не покупает;
-   докстринги ступени кейса (`collect/plan.py`), сверки свежести (`cases/builder.py`) и пересчёта после неё
-   (`workers/jobs.py`) говорят о стоимости трафика, а не о DR. Сметы цикла и второй кнопки считают шаг 2 и кейсы по
+   докстринги ступени кейса (`collect/runner.py`), сверки свежести (`cases/builder.py`), пересчёта после неё
+   (`workers/jobs.py`) и флагов шага 2 (`config/ahrefs.py`) говорят о стоимости трафика, а не о DR. Сметы цикла и второй кнопки считают шаг 2 и кейсы по
    одним и тем же проектам — их код не меняется.
 4. **Профиль units** (`scripts/units_profile.py`): DR — в строке шага 2; таблица `docs/UNITS_OPTIMIZATION.md`
    перегенерирована `--write`, оракул `tests/test_units_profile.py` сверяет её с расчётом; числа вокруг таблицы и в
@@ -37,17 +37,19 @@
 |---|---|
 | `src/ahrefs_cases/classify/thresholds.py` | `dr_growth_abs_min`, `kw_top3_growth_pct_min`, `supporting_required` до 3, проверка достижимости |
 | `src/ahrefs_cases/classify/rules.py` | записи `dr_abs` и `kw_top3_pct`, счёт по метрикам, `SUPPORTING_METRICS` |
+| `src/ahrefs_cases/classify/decision.py` (новый) | типы вердикта `Reason`, `Decision`, `Evidence` — из `rules.py`, который вышел за предел длины; импорты прежние |
 | `src/ahrefs_cases/collect/endpoints.py` | DR — ступень 2, докстринг |
-| `src/ahrefs_cases/collect/plan.py`, `src/ahrefs_cases/cases/builder.py`, `src/ahrefs_cases/workers/jobs.py` | докстринги и комментарий: ступень кейса покупает кривую позиций и стоимость трафика |
+| `src/ahrefs_cases/collect/runner.py`, `src/ahrefs_cases/cases/builder.py`, `src/ahrefs_cases/workers/jobs.py`, `src/ahrefs_cases/config/ahrefs.py` | докстринги и комментарий: ступень кейса покупает кривую позиций и стоимость трафика, DR — на шаге 2 |
 | `scripts/units_profile.py`, `docs/UNITS_OPTIMIZATION.md`, `docs/UNITS_AND_SCORING.md` | профиль: DR на шаге 2; таблица ступеней и подтверждающие метрики |
 | `web/src/pages/thresholds/rules.ts`, `form.ts`, `ThresholdsForm.tsx` | порог DR словами и полем |
 | `web/src/test/thresholds.tsx` | версия с порогом DR для тестов экрана |
 | `tests/test_two_of_three.py`, `tests/test_units_profile.py` | M170–M175, M177, M179; M178 |
-| `tests/test_collect_funnel.py`, `tests/test_collect_case_step.py`, `tests/test_cases_builder.py` | C9, E10, E7 — DR на шаге 2 |
+| `tests/test_collect_funnel.py`, `tests/test_collect_case_step.py`, `tests/test_cases_builder.py`, `tests/test_collect_stage2_scheme.py`, `tests/test_collect_run_timeout.py` | C9, E10, E7, E5 (сверка свежести), E3 и E5 (шаг 2), E8 (кейс), Z4 (бюджет — в `test_units_profile.py`) — DR на шаге 2 |
 | `web/src/pages/__tests__/thresholds-edit.test.tsx` | M176 |
 | `docs/FINDINGS.md` | Z71 |
 
-Объём до кода (L15, L262): ≈ 17 файлов кода и тестов, ≈ +400 строк — в пределах 25 и 800.
+Объём до кода (L15, L262): ≈ 17 файлов кода и тестов, ≈ +400 строк — в пределах 25 и 800. Факт — 25 файлов: прежних
+тестов, державших DR на ступени кейса и состав шага 2, оказалось семь, а не три, и `rules.py` пришлось разделить.
 
 ## Rejected alternatives
 
@@ -88,7 +90,11 @@
 
 Прочитаны и не применимы: L9 и L106 (фикстуры не меняются: DR в генераторе уже есть), L22 и L105 (цена строки DR
 замерена 12.09.2026 и не меняется), L94 (права раздела не меняются), L96 и L99 (тексты предпросмотра и плашки не
-меняются), L266 (окно правки не меняется — новое поле стоит в той же форме).
+меняются), L266 (окно правки не меняется — новое поле стоит в той же форме). По широким путям `tests/` и `web/`:
+L51, L54 и L235 (движок базы, пул и журнал в тестах — новых фикстур и логгеров нет), L57 (новых ответов API со
+статусами нет — отказ версии идёт прежним `422` разбора), L76 (новых попапов на экране нет — два поля `NumberInput`),
+L80 и L148 (тесты меняют только свои строки: журнал расхода M173 пишет строки под своими доменами, правила — без
+базы), L170 (новых признаков ошибки API нет), L204 (сборка и выкатка не меняются).
 
 ## Риски (из оценки 02.12)
 

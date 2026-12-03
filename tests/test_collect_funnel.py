@@ -143,19 +143,21 @@ async def test_project_without_data_is_not_a_candidate(db_session: AsyncSession)
     assert candidates == []
 
 
-def test_dr_moved_from_the_flag_to_the_case_step(monkeypatch: pytest.MonkeyPatch) -> None:
-    """C9 переписан 11.09.2026: DR больше не под флагом — он must-have по ТЗ.
+def test_dr_is_bought_on_stage_two_without_a_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    """C9 переписан 03.12.2026: DR — на шаге 2 и без флага (M177).
 
-    Выключать требование ТЗ флагом значит забыть о нём молча (урок L33). DR
-    переехал в ступень кейса: там он покупается двумя точками десяти проектам
-    (1000 units) вместо тридцати кандидатов историей (3000).
+    До 11.09.2026 DR стоял на шаге 2 под флагом и был выключен; с 11.09 —
+    на ступени кейса, must-have по ТЗ под показ. С 03.12 он третья
+    подтверждающая метрика «хорошего», и вердикту он нужен до классификации —
+    значит, на шаге 2. Выключать его флагом по-прежнему значило бы забыть
+    требование молча (урок L33).
 
     Флаги остались у тех, у кого читателя действительно нет: `pages` и
     `search_volume` не участвуют ни в правилах, ни в блоках кейса, ни в
     must-have списке.
     """
-    assert DOMAIN_RATING_HISTORY not in stage2_specs(), "DR не платится кандидатам"
-    assert DOMAIN_RATING_HISTORY.stage == 3
+    assert DOMAIN_RATING_HISTORY in stage2_specs(), "DR платится кандидатам: он в правилах"
+    assert DOMAIN_RATING_HISTORY.stage == 2
 
     monkeypatch.setattr(config.ahrefs, "collect_pages_history", False)
     assert PAGES_HISTORY not in stage2_specs()

@@ -240,16 +240,23 @@ def test_top3_counts_instead_of_top10_not_on_top() -> None:
 
 
 def test_unreachable_or_broken_versions_are_refused() -> None:
-    """M175: «нужно 3» без порога DR, «нужно 4» и порог DR 0 — версия не принимается, ошибка называет поле."""
+    """M175: «нужно 3» без порога DR, «нужно 4», пороги DR и топ-3 по нулю — версия не принимается.
+
+    Ошибка разбора называет поле. Порог топ-3 метрики не добавляет: он второй порог ключей.
+    """
     assert _rules(dr=5.0, required=3).good.supporting_required == 3
 
     with pytest.raises(ThresholdsError, match="supporting_required") as unreachable:
         _rules(dr=None, required=3)
     assert "задано 2" in str(unreachable.value)
+    with pytest.raises(ThresholdsError, match="задано 2"):
+        _rules(dr=None, required=3, top3=50.0)
     with pytest.raises(ThresholdsError, match="supporting_required"):
         _rules(dr=5.0, required=4)
     with pytest.raises(ThresholdsError, match="dr_growth_abs_min"):
         _rules(dr=0.0)
+    with pytest.raises(ThresholdsError, match="kw_top3_growth_pct_min"):
+        _rules(top3=0.0)
 
 
 PLAN_START, PLAN_END = date(2025, 1, 1), date(2026, 6, 30)
@@ -288,6 +295,8 @@ async def test_dr_is_bought_on_stage_two_and_once(db_session: AsyncSession) -> N
 
     Сметы цикла и второй кнопки складывают оба плана по одним и тем же проектам, поэтому
     DR, посчитанный ровно один раз, их не меняет: 50 units переехали из строки кейса в строку шага 2.
+    Схему выбирает цена, как прежде на ступени кейса (E10, 12.09.2026): строка DR стоит 2 units,
+    полтора года истории не пробивают минимум запроса, а две точки — это два минимума.
     """
     project = await _project(db_session, "dr-stage-two.example")
 
@@ -300,6 +309,7 @@ async def test_dr_is_bought_on_stage_two_and_once(db_session: AsyncSession) -> N
 
     choice = second.choices[(project.id, DOMAIN_RATING_HISTORY.name)]
     assert choice.scheme is CollectScheme.FULL_HISTORY, "история дешевле двух точек"
+    assert (choice.units_full_history, choice.units_two_points) == (50, 100)
     in_second = sum(t.estimated_units() for t in second.tasks if t.spec is DOMAIN_RATING_HISTORY)
     in_case = sum(t.estimated_units() for t in case.tasks if t.spec is DOMAIN_RATING_HISTORY)
     assert (in_second, in_case) == (50, 0)

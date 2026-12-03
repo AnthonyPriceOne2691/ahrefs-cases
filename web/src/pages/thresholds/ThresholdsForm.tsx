@@ -72,7 +72,7 @@ function GroupFieldset({ title, fields, onChange }: GroupProps) {
           onChange={(fromZeroAbsMin) => onChange({ fromZeroAbsMin })}
         />
         <Num
-          label="Подтверждающих метрик нужно (0–2)"
+          label="Подтверждающих метрик нужно (0–3)"
           value={fields.supportingRequired}
           onChange={(supportingRequired) =>
             onChange({ supportingRequired: supportingRequired === '' ? 0 : supportingRequired })
@@ -87,6 +87,16 @@ function GroupFieldset({ title, fields, onChange }: GroupProps) {
           label="Ключи в топ-10 от, %"
           value={fields.kwTop10PctMin}
           onChange={(kwTop10PctMin) => onChange({ kwTop10PctMin })}
+        />
+        <Num
+          label="Ключи в топ-3 от, % (пусто — только топ-10)"
+          value={fields.kwTop3PctMin}
+          onChange={(kwTop3PctMin) => onChange({ kwTop3PctMin })}
+        />
+        <Num
+          label="DR от, пунктов (пусто — DR не считается)"
+          value={fields.drAbsMin}
+          onChange={(drAbsMin) => onChange({ drAbsMin })}
         />
         <Num
           label="Не раньше, месяцев после старта"

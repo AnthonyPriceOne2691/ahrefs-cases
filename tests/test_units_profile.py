@@ -22,6 +22,7 @@ import pytest
 
 from ahrefs_cases.collect import endpoints
 from ahrefs_cases.collect.endpoints import KEYWORDS_HISTORY
+from ahrefs_cases.config.ahrefs import AhrefsSettings
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "units_profile.py"
 _DOC = Path(__file__).resolve().parents[1] / "docs" / "UNITS_OPTIMIZATION.md"
@@ -64,6 +65,27 @@ def test_the_run_by_the_sheet_costs_what_we_tell_the_customer() -> None:
 
     assert total == ...
     assert round(total / _TZ_PROFILE["projects"]) == 300
+
+
+def test_first_run_with_the_reserve_fits_the_limit_we_ask_for() -> None:
+    """Z4 и Z7: прогон по ТЗ вместе с неснижаемым запасом помещается в лимит, который просим.
+
+    Z4 (10.09.2026): запас 5 000 при бюджете ТЗ делал первый прогон
+    невозможным — preflight отказал бы на первом же запуске, и выглядело бы это
+    нехваткой квоты у заказчика. Тест тогда считал по модели «минимум за запрос».
+    С замера 12.09.2026 модель построчная, и прогон по ТЗ в бюджет не влезает уже
+    по ней (Z7): названа граница выше сметы. Мысль Z4 та же, счёт —
+    действующий. Прежний грубый счёт довёл до красного DR на шаге 2 (M178):
+    смета с запасом 1 000 выше бюджета.
+    """
+    limit = ...
+    reserve = AhrefsSettings(_env_file=None).units_min_left
+    total = _total(**_TZ_PROFILE)
+
+    assert total + reserve <= limit, (
+        f"прогон по ТЗ {total} units + запас {reserve} не влезает в лимит {limit}: "
+        "preflight откажет на первом же запуске"
+    )
 
 
 def test_documents_carry_the_number_the_model_computes() -> None:

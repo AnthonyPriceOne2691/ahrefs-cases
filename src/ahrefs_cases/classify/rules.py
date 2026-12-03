@@ -11,11 +11,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from datetime import date
 from types import MappingProxyType
-from typing import Any
 
+from ahrefs_cases.classify.decision import Decision, Evidence, Reason
 from ahrefs_cases.classify.deltas import Delta, Deltas
 from ahrefs_cases.classify.points import Point
 from ahrefs_cases.classify.thresholds import GroupRule, Thresholds, TrafficRule, Windows
@@ -25,9 +24,16 @@ _TRAFFIC = Metric.ORG_TRAFFIC
 
 REFDOMAINS_CHECK = "refdomains_pct"
 TOP10_CHECK = "kw_top10_pct"
+TOP3_CHECK = "kw_top3_pct"
+DR_CHECK = "dr_abs"
 
 SUPPORTING_METRICS = MappingProxyType(
-    {REFDOMAINS_CHECK: Metric.REFDOMAINS, TOP10_CHECK: Metric.KW_TOP3}
+    {
+        REFDOMAINS_CHECK: Metric.REFDOMAINS,
+        TOP10_CHECK: Metric.KW_TOP3,
+        TOP3_CHECK: Metric.KW_TOP3,
+        DR_CHECK: Metric.DR,
+    }
 )
 """Условие подтверждающей метрики → метрика, историю которой для него покупают.
 
@@ -40,83 +46,6 @@ Ahrefs не отдал». Различает их журнал расхода (`
 `kw_top10` собирается из двух корзин одним запросом `keywords-history`, поэтому
 достаточно спросить про `KW_TOP3`: куплены они всегда вместе.
 """
-
-
-@dataclass(frozen=True, slots=True)
-class Reason:
-    """Одно проверенное условие в человеческом виде."""
-
-    subject: str
-    fact: float | None
-    threshold: float | None
-    passed: bool
-    note: str = ""
-    decisive: bool = True
-    """Участвует ли условие в решении.
-
-    Записи о конкретных подтверждающих метриках — **не** решающие: сколько их
-    нужно, говорит `supporting_required`, и при нулевом требовании
-    несработавшая подтверждающая метрика группу не отменяет. Она всё равно
-    попадает в объяснение: человеку важно видеть, что ссылочное не выросло,
-    даже если группу это не изменило.
-
-    Различение поймано тестом: без него `weak_growth` уходил в `poor`, потому
-    что «топ-10 вырос на 12 % при ориентире 15 %» считалось провалом условия,
-    которого никто не требовал.
-    """
-
-    def as_json(self) -> dict[str, Any]:
-        return {
-            "subject": self.subject,
-            "fact": self.fact,
-            "threshold": self.threshold,
-            "passed": self.passed,
-            "note": self.note,
-            "decisive": self.decisive,
-        }
-
-
-@dataclass(frozen=True, slots=True)
-class Decision:
-    """Группа, объяснение и score для сортировки."""
-
-    group: Group
-    score: float
-    reasons: list[Reason] = field(default_factory=list)
-    sort_key: float = 0.0
-    """Абсолютный прирост трафика: внутри группы сортируем по нему.
-
-    Так закрыто расхождение пунктов ТЗ — вопрос 28 задаёт порог в
-    процентах, вопрос 30 требует приоритета большему абсолютному числу.
-    Порог комбинированный, порядок — по абсолюту.
-    """
-
-    def reasons_json(self) -> list[dict[str, Any]]:
-        return [reason.as_json() for reason in self.reasons]
-
-
-@dataclass(frozen=True, slots=True)
-class Evidence:
-    """Чем считали вердикт: начало истории, границы периода и чего не хватило.
-
-    Собрано в один объект не ради красоты: у `decide` стало девять аргументов, и
-    гейт сложности прав — это не список параметров, а описание одного предмета.
-    Все четыре поля отвечают на один вопрос — «насколько полны данные, по
-    которым посчитан вердикт», и меняются вместе.
-
-    Пустое `Evidence()` — законный случай: правила проверяются и на голых
-    дельтах, без сведений о покрытии.
-    """
-
-    point_a: Point | None = None
-    history_starts_at: date | None = None
-    period_start: date | None = None
-    unbought: str = ""
-    """Месяцы, которых версия порогов просит, а никто не покупал."""
-    measured_until: date | None = None
-    """Конец периода позже последнего полного месяца — по какой день посчитано (Z65)."""
-    waiting: str = ""
-    """Мерить ещё нечего — почему, словами журнала прогона (`scheme.not_started_reason`)."""
 
 
 def decide(
@@ -410,43 +339,53 @@ def _traffic(traffic: Delta | None, rule: TrafficRule, *, name: str) -> list[Rea
 
 
 def _supporting(deltas: Deltas, rule: GroupRule, *, name: str) -> list[Reason]:
-    """Подтверждающие метрики: ссылочное и позиции.
+    """Подтверждающие метрики: ссылочное, позиции и — если версия задаёт порог — DR.
 
-    В «хорошие» — только при главной метрике **И** минимум одной подтверждающей
-    (прямое требование ТЗ). Сколько именно нужно, говорит `supporting_required`
-    той же группы: у «средних» оно равно нулю, и это разобрано в спеке —
-    иначе проект с сильным ростом трафика и без ссылочного не попадал бы ни в
-    одну группу.
+    В «хорошие» — только при главной метрике **И** нужном числе подтверждающих
+    (прямое требование ТЗ; «две из трёх» — решение Z71). Сколько
+    именно нужно, говорит `supporting_required` той же группы: у «средних» оно
+    равно нулю, и это разобрано в спеке — иначе проект с сильным ростом трафика
+    и без ссылочного не попадал бы ни в одну группу.
+
+    Считаются метрики, а не записи: у метрики ключей их до двух — топ-10 и
+    топ-3, — и засчитана она, если сработала любая. Записи топ-3 и DR есть только
+    у версии с их порогом: прочерк условия, которого версия не задаёт, читался бы
+    проваленным (L18), а объяснения прежних вердиктов менялись бы без смены версии.
     """
-    refdomains = deltas.metric(Metric.REFDOMAINS)
-    top10 = deltas.top10()
-    checks = [
-        Reason(
-            subject=f"{name}.{REFDOMAINS_CHECK}",
-            fact=refdomains.pct if refdomains else None,
-            threshold=rule.supporting.refdomains_growth_pct_min,
-            passed=bool(
-                refdomains
-                and refdomains.pct is not None
-                and refdomains.pct >= rule.supporting.refdomains_growth_pct_min
-            ),
-            note="рост ссылающихся доменов",
-            decisive=False,
-        ),
-        Reason(
-            subject=f"{name}.{TOP10_CHECK}",
-            fact=top10.pct if top10 else None,
-            threshold=rule.supporting.kw_top10_growth_pct_min,
-            passed=bool(
-                top10
-                and top10.pct is not None
-                and top10.pct >= rule.supporting.kw_top10_growth_pct_min
-            ),
-            note="рост числа ключей в топ-10",
-            decisive=False,
-        ),
+    supporting = rule.supporting
+    keywords = [
+        _pct_check(
+            f"{name}.{TOP10_CHECK}",
+            deltas.top10(),
+            supporting.kw_top10_growth_pct_min,
+            "рост числа ключей в топ-10",
+        )
     ]
-    satisfied = sum(1 for check in checks if check.passed)
+    if supporting.kw_top3_growth_pct_min is not None:
+        keywords.append(
+            _pct_check(
+                f"{name}.{TOP3_CHECK}",
+                deltas.metric(Metric.KW_TOP3),
+                supporting.kw_top3_growth_pct_min,
+                "рост числа ключей в топ-3",
+            )
+        )
+    metrics = [
+        [
+            _pct_check(
+                f"{name}.{REFDOMAINS_CHECK}",
+                deltas.metric(Metric.REFDOMAINS),
+                supporting.refdomains_growth_pct_min,
+                "рост ссылающихся доменов",
+            )
+        ],
+        keywords,
+    ]
+    if supporting.dr_growth_abs_min is not None:
+        metrics.append([_dr_check(f"{name}.{DR_CHECK}", deltas, supporting.dr_growth_abs_min)])
+
+    satisfied = sum(1 for records in metrics if any(record.passed for record in records))
+    checks = [record for records in metrics for record in records]
     checks.append(
         Reason(
             subject=f"{name}.supporting_required",
@@ -457,6 +396,31 @@ def _supporting(deltas: Deltas, rule: GroupRule, *, name: str) -> list[Reason]:
         )
     )
     return checks
+
+
+def _pct_check(subject: str, delta: Delta | None, threshold: float, note: str) -> Reason:
+    """Подтверждающая метрика в процентах: от нуля процента нет, и она не засчитана (M163)."""
+    return Reason(
+        subject=subject,
+        fact=delta.pct if delta else None,
+        threshold=threshold,
+        passed=bool(delta and delta.pct is not None and delta.pct >= threshold),
+        note=note,
+        decisive=False,
+    )
+
+
+def _dr_check(subject: str, deltas: Deltas, threshold: float) -> Reason:
+    """DR — прирост в пунктах: от DR 0 он есть и засчитывается, как любой другой (M172)."""
+    dr = deltas.metric(Metric.DR)
+    return Reason(
+        subject=subject,
+        fact=dr.absolute if dr else None,
+        threshold=threshold,
+        passed=bool(dr and dr.absolute >= threshold),
+        note="рост DR (Domain Rating), пунктов",
+        decisive=False,
+    )
 
 
 def _decided(

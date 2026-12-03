@@ -24,6 +24,8 @@ export interface GroupFields {
   supportingRequired: number;
   refdomainsPctMin: Field;
   kwTop10PctMin: Field;
+  kwTop3PctMin: Field;
+  drAbsMin: Field;
   minMonths: Field;
 }
 
@@ -51,6 +53,8 @@ const EMPTY_GROUP: GroupFields = {
   supportingRequired: 0,
   refdomainsPctMin: '',
   kwTop10PctMin: '',
+  kwTop3PctMin: '',
+  drAbsMin: '',
   minMonths: '',
 };
 
@@ -69,6 +73,8 @@ export function valuesFrom(payload: Record<string, unknown>): FormValues {
       supportingRequired: source.supportingRequired ?? 0,
       refdomainsPctMin: field(source.refdomainsPctMin),
       kwTop10PctMin: field(source.kwTop10PctMin),
+      kwTop3PctMin: field(source.kwTop3PctMin),
+      drAbsMin: field(source.drAbsMin),
       minMonths: field(source.minMonths),
     };
   };
@@ -129,6 +135,10 @@ function applyGroup(target: Record<string, unknown>, fields: GroupFields): void 
   const supporting = target.supporting as Record<string, unknown>;
   supporting.refdomains_growth_pct_min = value(fields.refdomainsPctMin);
   supporting.kw_top10_growth_pct_min = value(fields.kwTop10PctMin);
+  // Пусто — порога нет (Z71): топ-3 не считается, DR не считается. Ноль сервер
+  // отклонит — «рост от нуля» засчитывал бы сайт без роста.
+  supporting.kw_top3_growth_pct_min = orNull(fields.kwTop3PctMin);
+  supporting.dr_growth_abs_min = orNull(fields.drAbsMin);
   target.min_months_after_start = value(fields.minMonths);
 }
 

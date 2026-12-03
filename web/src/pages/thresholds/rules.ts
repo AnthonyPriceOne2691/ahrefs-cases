@@ -11,6 +11,7 @@
  * числа ключей в топ-10» — `classify/rules.py`). Разойдясь, они назвали бы одно
  * и то же разными словами на соседних экранах.
  */
+import { plural } from '../format';
 
 /** Условие одной группы. `null` — условие не задано, и это не ноль. */
 export interface GroupRule {
@@ -22,6 +23,8 @@ export interface GroupRule {
   supportingRequired: number | null;
   refdomainsPctMin: number | null;
   kwTop10PctMin: number | null;
+  kwTop3PctMin: number | null;
+  drAbsMin: number | null;
   minMonths: number | null;
 }
 
@@ -75,6 +78,8 @@ function group(payload: unknown, name: string): GroupRule | null {
     supportingRequired: num(payload, 'groups', name, 'supporting_required'),
     refdomainsPctMin: num(payload, 'groups', name, 'supporting', 'refdomains_growth_pct_min'),
     kwTop10PctMin: num(payload, 'groups', name, 'supporting', 'kw_top10_growth_pct_min'),
+    kwTop3PctMin: num(payload, 'groups', name, 'supporting', 'kw_top3_growth_pct_min'),
+    drAbsMin: num(payload, 'groups', name, 'supporting', 'dr_growth_abs_min'),
     minMonths: num(payload, 'groups', name, 'min_months_after_start'),
   };
 }
@@ -111,6 +116,11 @@ export function baselineWords(baseline: string | null): string {
 const pct = (value: number) => `${value.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} %`;
 const visits = (value: number) =>
   `${value.toLocaleString('ru-RU', { maximumFractionDigits: 0 })} визитов`;
+/** DR — прирост в пунктах, а не процент (Z71): «+5 пунктов», «+2,5 пункта». */
+const drPoints = (value: number) =>
+  Number.isInteger(value)
+    ? `+${plural(value, ['пункт', 'пункта', 'пунктов'])}`
+    : `+${value.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} пункта`;
 
 /** Условие по трафику: главная метрика, с неё начинается проверка. */
 function trafficLines(rule: GroupRule): string[] {
@@ -143,15 +153,28 @@ function trafficLines(rule: GroupRule): string[] {
   return lines;
 }
 
-/** Подтверждающие метрики: сколько их нужно и какие ориентиры. */
+/**
+ * Подтверждающие метрики: сколько их нужно и какие ориентиры.
+ *
+ * Метрик две или три (Z71): DR — третья, только если версия задаёт его порог, а
+ * топ-3 — не метрика, а второй порог ключей, «топ-10 или топ-3». Версия без них
+ * говорит «из 2», как до порогов: записи условия, которого нет, читались бы
+ * проваленными.
+ */
 function supportingLines(rule: GroupRule): string[] {
   if (rule.supportingRequired === null || rule.refdomainsPctMin === null) return [];
   if (rule.kwTop10PctMin === null) return [];
 
-  const ориентиры = `ссылающиеся домены от ${pct(rule.refdomainsPctMin)}, ключи в топ-10 от ${pct(rule.kwTop10PctMin)}`;
+  const top10 = `ключи в топ-10 от ${pct(rule.kwTop10PctMin)}`;
+  const metrics = [
+    `ссылающиеся домены от ${pct(rule.refdomainsPctMin)}`,
+    rule.kwTop3PctMin === null ? top10 : `${top10} или в топ-3 от ${pct(rule.kwTop3PctMin)}`,
+  ];
+  if (rule.drAbsMin !== null) metrics.push(`DR от ${drPoints(rule.drAbsMin)}`);
+  const ориентиры = metrics.join(', ');
   return [
     rule.supportingRequired > 0
-      ? `Подтверждающих метрик нужно ${rule.supportingRequired} из 2: ${ориентиры}`
+      ? `Подтверждающих метрик нужно ${rule.supportingRequired} из ${metrics.length}: ${ориентиры}`
       : `Подтверждающие метрики не требуются (ориентиры: ${ориентиры})`,
   ];
 }
