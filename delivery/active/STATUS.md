@@ -7,7 +7,7 @@
 - **kind:** feature
 - **repro_test:** tests/test_growth_from_zero.py (M161–M165, M167)
 - **diagnosis:** n/a reason=причина названа кодом: от нулевой базы процента нет (`deltas.delta_of`), а условие главной метрики у групп — только процент и прирост (`rules._check_group`)
-- **phase:** implement
+- **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
 - **human_ok_spec:** deferred reason=владелец на связи через центр KPI; примеры M161–M167 уходят на подпись вместе с примерами поставок разбора 10.11
