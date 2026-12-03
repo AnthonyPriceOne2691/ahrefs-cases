@@ -13,6 +13,7 @@ import { forgetToken, rememberToken } from '../../api/client';
 import {
   PAYLOAD,
   PAYLOAD_DR,
+  PAYLOAD_SUPPORTING_FROM_ZERO,
   PAYLOAD_FROM_ZERO,
   me,
   ruleset,
@@ -157,6 +158,32 @@ describe('пороги DR и топ-3 (M176)', () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/DR от/)).not.toBeInTheDocument();
     expect(screen.queryByText(/в топ-3/)).not.toBeInTheDocument();
+  });
+});
+
+describe('пороги роста с нуля у подтверждающих (M185)', () => {
+  it('M185: пороги с нуля — в скобках после своих метрик, у версии без них строка прежняя', async () => {
+    server({
+      'GET /api/auth/me': ME,
+      'GET /api/rulesets': {
+        status: 200,
+        body: [ruleset('2026-12-C', true, PAYLOAD_SUPPORTING_FROM_ZERO)],
+      },
+    });
+
+    showThresholds();
+    await openVersion('2026-12-C');
+
+    expect(
+      await screen.findByText(
+        'Подтверждающих метрик нужно 2 из 3: ссылающиеся домены от 50 % (с нуля — от 10 доменов), ключи в топ-10 от 50 % или в топ-3 от 50 % (с нуля — от 20 ключей), DR от +5 пунктов',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Подтверждающие метрики не требуются (ориентиры: ссылающиеся домены от 10 %, ключи в топ-10 от 20 %)',
+      ),
+    ).toBeInTheDocument();
   });
 });
 
