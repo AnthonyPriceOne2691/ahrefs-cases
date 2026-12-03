@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import date
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -124,6 +125,7 @@ async def recalc(
     projects: Sequence[Project] | None = None,
     *,
     source: MetricSource,
+    today: date,
 ) -> RecalcReport:
     """Пересчитать вердикты по версии порогов. Ahrefs не трогается.
 
@@ -141,7 +143,9 @@ async def recalc(
     targets = list(projects) if projects is not None else await _all_projects(session)
 
     report = RecalcReport(version=ruleset.version, total=len(targets))
-    for item in await verdicts_module.evaluate(session, targets, ruleset, source=source):
+    for item in await verdicts_module.evaluate(
+        session, targets, ruleset, source=source, today=today
+    ):
         if not item.has_data:
             report.skipped.append(Skipped(domain=item.project.domain, reason=item.gap.describe()))
         # Запись идёт в любом случае: вердикт «данных не хватает» — тоже ответ

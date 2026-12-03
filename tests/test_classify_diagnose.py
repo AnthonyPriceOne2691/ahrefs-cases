@@ -17,6 +17,7 @@ import httpx
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.settled import SETTLED
 
 from ahrefs_cases.classify.diagnose import (
     TrafficVerdict,
@@ -211,7 +212,7 @@ async def test_poor_list_is_stable_and_only_poor(db_session: AsyncSession) -> No
         db_session, growing, [1000.0, 1500.0, 2000.0, 2600.0, 3200.0, 4000.0], Metric.ORG_TRAFFIC
     )
     await seed_thresholds(db_session)
-    await classify_all(db_session, source=MetricSource.FIXTURE)
+    await classify_all(db_session, source=MetricSource.FIXTURE, today=SETTLED)
 
     first = await diagnose_poor(db_session, source=MetricSource.FIXTURE)
     second = await diagnose_poor(db_session, source=MetricSource.FIXTURE)
@@ -258,9 +259,9 @@ async def test_normalization_refusal_reaches_every_path(db_session: AsyncSession
     await db_session.flush()
 
     with pytest.raises(ThresholdsError):
-        await recalc(db_session, "2026-09-N", source=MetricSource.FIXTURE)
+        await recalc(db_session, "2026-09-N", source=MetricSource.FIXTURE, today=SETTLED)
     with pytest.raises(ThresholdsError):
-        await preview(db_session, "2026-09-N", source=MetricSource.FIXTURE)
+        await preview(db_session, "2026-09-N", source=MetricSource.FIXTURE, today=SETTLED)
 
 
 async def test_domain_with_two_campaigns_is_diagnosed_twice(db_session: AsyncSession) -> None:

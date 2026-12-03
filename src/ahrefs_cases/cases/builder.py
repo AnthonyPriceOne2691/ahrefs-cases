@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime
 from math import isclose
 from typing import Any
 
@@ -97,16 +97,21 @@ class VerdictView:
     source: MetricSource | None = None
     """По каким рядам посчитаны точки. `None` — вердикт старше 14.09.2026 и
     источника не помнит; кейс по такому не собирается (Z10)."""
+    decided_on: date | None = None
+    """День вердикта по часам процесса, как `date.today()` классификации: по нему сверка
+    ставит точку Б периода, который ещё идёт (Z65). `None` — по концу периода, как до Z65."""
 
     @classmethod
     def of(cls, verdict: Verdict, version: str) -> VerdictView:
         """Версией, а не строкой `Ruleset`: кейсу нужно её имя, а не пороги."""
+        decided: datetime | None = verdict.decided_at  # None — вердикт ещё не в базе
         return cls(
             group=verdict.group,
             ruleset_version=version,
             point_a=_point_from_json(verdict.point_a),
             point_b=_point_from_json(verdict.point_b),
             source=verdict.source,
+            decided_on=decided.astimezone().date() if decided is not None else None,
         )
 
 
@@ -254,17 +259,18 @@ def numbers_mismatch(
     (`stale_subjects`, урок L41), и молчать о ней нельзя ровно так же.
 
     `None` — числа сходятся. Строка — готовое объяснение человеку.
+
+    Границы точек — то же правило, что у вердикта: `points.verdict_points` (Z65, Z67).
     """
-    fresh_a = points_module.point_a(series, project.period_start, windows)
-    fresh_b = points_module.point_b(series, project.period_end, windows)
-    for name, edge, stored, fresh in (
-        ("А", "начинается", verdict.point_a, fresh_a),
-        ("Б", "кончается", verdict.point_b, fresh_b),
-    ):
+    day = verdict.decided_on or date.max  # без дня — по концу периода, как до Z65
+    fresh_a, fresh_b = points_module.verdict_points(
+        series, project.period_start, project.period_end, windows, today=day
+    )
+    for name, stored, fresh in (("А", verdict.point_a, fresh_a), ("Б", verdict.point_b, fresh_b)):
         if stored.at != fresh.at:
             return (
                 f"точка {name} вердикта стоит на {stored.at:%Y-%m}, "
-                f"а период работ {edge} {fresh.at:%Y-%m}"
+                f"а период работ и ряды ставят её на {fresh.at:%Y-%m}"
             )
         diverged = _diverged(stored, fresh)
         if diverged:

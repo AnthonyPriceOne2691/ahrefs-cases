@@ -16,6 +16,7 @@ from datetime import date
 
 from ahrefs_cases.classify.series import MetricSeries
 from ahrefs_cases.classify.thresholds import Windows
+from ahrefs_cases.collect.scheme import measured_end
 from ahrefs_cases.storage._enums import Metric
 
 KW_TOP10 = "kw_top10"
@@ -43,11 +44,52 @@ def point_a(series: MetricSeries, period_start: date, windows: Windows) -> Point
     return _average(series, months, at=period_start)
 
 
+def point_a_anchor(
+    series: MetricSeries, period_start: date, period_end: date, windows: Windows
+) -> date:
+    """С какой границы считать точку А (Z67).
+
+    От старта работ — если в окне от старта есть хоть один месяц трафика: часть
+    окна — дыра в данных Ahrefs, и о ней говорит запись `point_a_months_used`.
+    Сайт моложе периода в окне от старта строк не имеет вовсе: точка А пуста,
+    дельты нет, и вердикт — «данных не хватает», хотя история за остальной период
+    есть (прогон 10.11). Тогда граница — первый месяц истории, если он внутри
+    периода; запись `history_truncated` говорит об этом справкой.
+
+    Одна функция на вердикт и сверку кейса (`cases.builder.numbers_mismatch`):
+    разойдись они, кейс отказался бы ровно у тех проектов, ради которых правило.
+    """
+    traffic = sorted(series.get(Metric.ORG_TRAFFIC, {}))
+    asked = window_a(period_start, windows)
+    if not traffic or any(month in asked for month in traffic):
+        return period_start
+    first = traffic[0]
+    if date(period_start.year, period_start.month, 1) < first <= period_end:
+        return first
+    return period_start
+
+
+def verdict_points(
+    series: MetricSeries, period_start: date, period_end: date, windows: Windows, *, today: date
+) -> tuple[Point, Point]:
+    """Точки А и Б вердикта — одно правило на вердикт и сверку кейса (Z65, Z67).
+
+    Точка А — от `point_a_anchor`, точка Б — на конце измерения дня `today`
+    (`scheme.measured_end`). Сверка кейса передаёт день вердикта, а не сборки:
+    месяц, прошедший после вердикта, кейс не останавливает — вердикт сам говорит,
+    по какой день посчитан (`period_ongoing`).
+    """
+    anchor = point_a_anchor(series, period_start, period_end, windows)
+    end = measured_end(period_end, today)
+    return point_a(series, anchor, windows), point_b(series, end, windows)
+
+
 def point_b(series: MetricSeries, period_end: date, windows: Windows) -> Point:
     """Точка Б — среднее по последним месяцам периода, включая месяц конца.
 
     Конец задаёт агентство, даже если работы продолжаются: иначе кейс менялся
-    бы от даты пересборки (см. докстринг `Project.period_end`).
+    бы от даты пересборки (см. докстринг `Project.period_end`). Конец позже
+    последнего полного месяца вызывающий заменяет `scheme.measured_end` (Z65).
     """
     months = _window_backward(period_end, windows.point_b_months)
     return _average(series, months, at=period_end)

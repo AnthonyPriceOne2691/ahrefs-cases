@@ -84,10 +84,10 @@ async def _good_verdict(project_id: int) -> None:
 
 
 async def _everyone(
-    _session: AsyncSession, projects: Sequence[Project], *, source: MetricSource
+    _session: AsyncSession, projects: Sequence[Project], *, source: MetricSource, today: date
 ) -> list[int]:
     """Каждый — кандидат: шаг 2 доходит до сбора, не считая классификацию."""
-    del source
+    del source, today
     return [one.id for one in projects]
 
 

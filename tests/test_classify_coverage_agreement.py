@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.settled import SETTLED
 
 from ahrefs_cases.classify.preview import preview
 from ahrefs_cases.classify.recalc import recalc
@@ -81,10 +82,12 @@ async def test_classification_and_preview_agree(
     точка А 2024-06» — тот же проект, те же пороги, тот же источник.
     """
     ruleset = await active_ruleset(db_session)
-    await classify_all(db_session, source=_SOURCE)
-    computed = await compute_verdict(db_session, late_history, ruleset, source=_SOURCE)
+    await classify_all(db_session, source=_SOURCE, today=SETTLED)
+    computed = await compute_verdict(
+        db_session, late_history, ruleset, source=_SOURCE, today=SETTLED
+    )
 
-    shown = await preview(db_session, ruleset.version, source=_SOURCE)
+    shown = await preview(db_session, ruleset.version, source=_SOURCE, today=SETTLED)
     missing = [item.domain for item in shown.missing_data]
 
     assert computed.decision.group is not Group.INSUFFICIENT_DATA, (
@@ -103,7 +106,7 @@ async def test_recalc_leaves_no_project_without_a_verdict(
     """
     ruleset = await active_ruleset(db_session)
 
-    report = await recalc(db_session, ruleset.version, source=_SOURCE)
+    report = await recalc(db_session, ruleset.version, source=_SOURCE, today=SETTLED)
 
     assert report.recalculated == report.total
     assert report.total >= 1
@@ -121,7 +124,9 @@ async def test_truncated_history_is_said_out_loud(
     """
     ruleset = await active_ruleset(db_session)
 
-    computed = await compute_verdict(db_session, late_history, ruleset, source=_SOURCE)
+    computed = await compute_verdict(
+        db_session, late_history, ruleset, source=_SOURCE, today=SETTLED
+    )
 
     subjects = [reason.subject for reason in computed.decision.reasons]
     note = next(r for r in computed.decision.reasons if r.subject == "point_a_months_used")
@@ -166,7 +171,7 @@ async def test_full_coverage_behaves_exactly_as_before(db_session: AsyncSession)
     await db_session.flush()
     ruleset = await active_ruleset(db_session)
 
-    computed = await compute_verdict(db_session, project, ruleset, source=_SOURCE)
+    computed = await compute_verdict(db_session, project, ruleset, source=_SOURCE, today=SETTLED)
 
     subjects = [reason.subject for reason in computed.decision.reasons]
     assert "history_truncated" not in subjects
