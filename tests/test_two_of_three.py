@@ -132,8 +132,8 @@ def test_dr_from_zero_counts_in_points() -> None:
 
     assert decision.group is Group.GOOD
     assert (reasons["good.dr_abs"].fact, reasons["good.dr_abs"].passed) == (12.0, True)
-    # С 03.12.2026 запись с нуля называет прирост, а не стоит пустой: порога с нуля у версии нет —
-    # не засчитана, как и была.
+    # M172 — с 03.12.2026 запись с нуля называет прирост, а не стоит пустой: порога с нуля у версии
+    # нет — не засчитана, как и была.
     refdomains = reasons["good.refdomains_from_zero"]
     assert (refdomains.fact, refdomains.threshold, refdomains.passed) == (15.0, None, False)
     assert reasons["good.kw_top10_pct"].passed
