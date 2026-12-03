@@ -1,0 +1,33 @@
+# Active delivery status
+
+- **slug:** growth-from-zero
+- **stack:** delivery@2.00, cqg@2.55, okf@1.19
+- **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
+- **class:** M
+- **kind:** feature
+- **repro_test:** tests/test_growth_from_zero.py (M161–M165, M167)
+- **diagnosis:** n/a reason=причина названа кодом: от нулевой базы процента нет (`deltas.delta_of`), а условие главной метрики у групп — только процент и прирост (`rules._check_group`)
+- **phase:** plan
+- **builder:** agent:claude
+- **verifier:** human:anthony
+- **human_ok_spec:** deferred reason=владелец на связи через центр KPI; примеры M161–M167 уходят на подпись вместе с примерами поставок разбора 10.11
+- **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
+- **shape-oracles:** cqg-deployed
+- **behavior-oracles:** tests-present
+- **artifact_oracle:** web/src/pages/__tests__/thresholds-edit.test.tsx reason=экран «Пороги» — условия группы словами и поле формы (M166); лист PDF и бриф кейса роста с нуля — на собранном HTML в tests/test_growth_from_zero.py (M167), PDF целиком и карточка — рендер на стенде
+- **ci-oracles:** tooling
+- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `growth-from-zero` поверх `run-1011-case-pdf` в том же дереве; основная копия остаётся на `main`
+- **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
+- **blockers:** none
+- **new_dependency:** none
+- **runtime_paths:** none reason=Ahrefs не вызывается: правило считает по купленным рядам, сценарий `launch` — фикстурный провайдер
+- **irreversible_surfaces:** none reason=схема базы не меняется, миграций нет; поле порогов необязательное — прежние версии разбираются как были; откат кода возвращает прежнюю группу при следующем пересчёте
+- **model_surface:** n/a reason=модель не вызывается
+- **rule_enforcers:** n/a reason=model_surface не объявлена
+- **canon_drift_waiver:** no
+- **baseline_growth_waiver:** no
+- **waivers:** none
+- **observability:** 1
+- **observe_signal:** на проде после выкатки, версии порогов с порогом роста с нуля и пересборки: проекты с нулём трафика в точке А — «хороший» или «средний» по порогу, в объяснении вердикта условие «рост с нуля» с фактом и порогом; у версии без порога — прежняя группа и пояснение у «роста в процентах»
+- **observe_until:** 2026-12-24
+- **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4
