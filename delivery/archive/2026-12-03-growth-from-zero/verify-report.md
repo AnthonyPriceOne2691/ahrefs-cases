@@ -93,12 +93,12 @@ Verifier: human:anthony
   проверено своими тестами.
 
 ## Verdict
-- [x] READY FOR HANDOFF — оракулы зелёные; ждёт подписи human:anthony (verifier) — примеров спеки (`human_ok_spec`)
-  и утверждений (ниже)
+- [x] READY FOR HANDOFF — оракулы зелёные; примеры спеки подписаны human:anthony 03.12.2026 13:02, текст на коммите
+  `9437efb` (`human_ok_spec`); утверждения ведут к ним (ниже)
 - [ ] NEED CONVERGE (new tasks)
 - [ ] BLOCKED
 
-asserts_reviewed_by: deferred reason=все утверждения ведут к примерам M161–M167, но примеры ещё не подписаны: подпись утверждений — вместе с подписью спеки, до слияния
+asserts_reviewed_by: n/a reason=все утверждения ведут к примерам M161–M167, а примеры подписаны владельцем 03.12.2026 13:02 (`human_ok_spec`)
 
 ## Assertion digest (ревью ожиданий, не кода)
 
@@ -153,7 +153,7 @@ M166	expect(
 
 asserts_without_example: 0
 
-_Шаблон дайджеста говорит «подписал до кода», а примеры этой поставки ещё не подписаны: `asserts_reviewed_by` остаётся `deferred` (Verdict выше) до подписи владельца._
+_Шаблон дайджеста говорит «подписал до кода», а примеры этой поставки подписаны после кода — 03.12.2026 13:02, до слияния._
 
 ## Harness metrics (this shipment)
 
@@ -163,7 +163,7 @@ _Шаблон дайджеста говорит «подписал до кода
 |---|---|
 | files_touched / loc_diff | 14 code (+15 process docs) / +386/-26 (net +360) |
 | commits | 5 |
-| time_to_accepted_spec | spec drafted, not yet accepted |
+| time_to_accepted_spec | 1.6h — спека `e351fc8` 03.12.2026 11:26, подпись 03.12.2026 13:02 (после кода, до слияния); вручную: скрипт ищет подпись в истории `STATUS.md` |
 | rework_after_done | 0 (handoff not declared yet) |
 | harness_hardened | yes — tests/test_growth_from_zero.py (новый оракул) |
 | implement_retries | 2 — тест отказа порога 0 был ложно зелёным на базе; гейт OKF на коммите кода (концепт `data-coverage` не тронут) |
