@@ -3,24 +3,28 @@
 ## Подход
 
 1. **Порог DR в модели порогов** (`classify/thresholds.py`). `Supporting.dr_growth_abs_min: float | None`, больше
-   нуля; `GroupRule.supporting_required` — от 0 до 3. Проверка версии целиком: `supporting_required` не больше числа
-   заданных подтверждающих метрик (две или три) — иначе ошибка разбора называет поле и оба числа.
+   нуля; `Supporting.kw_top3_growth_pct_min: float | None` — порог топ-3; `GroupRule.supporting_required` — от 0 до 3.
+   Проверка версии целиком: `supporting_required` не больше числа заданных подтверждающих метрик (две или три; топ-3
+   метрики не добавляет) — иначе ошибка разбора называет поле и оба числа.
 2. **Условие DR в правилах** (`classify/rules.py`, `_supporting`). Третья запись `{группа}.dr_abs` — только когда
    порог задан: факт — абсолютный прирост DR между точками (`deltas.metric(Metric.DR).absolute`), порог — из версии,
-   не решающая, как две другие (L18). Число сработавших считается по всем записям группы. `SUPPORTING_METRICS`
-   получает `dr_abs → Metric.DR`: карточка объясняет пустой факт DR тем же журналом расхода (Z25).
+   не решающая, как две другие (L18). Порог топ-3 задан — запись `{группа}.kw_top3_pct` рядом с топ-10, и метрика
+   ключей засчитана, если сработала любая из двух. Число сработавших считается по метрикам, а не по записям: ключи —
+   одна метрика. `SUPPORTING_METRICS` получает `dr_abs → Metric.DR` и `kw_top3_pct → Metric.KW_TOP3`: карточка
+   объясняет пустой факт тем же журналом расхода (Z25).
 3. **DR на шаге 2** (`collect/endpoints.py`). `DOMAIN_RATING_HISTORY.stage = 2` без флага — must-have и теперь часть
    правил. Схему выбирает цена (история 50 units против 100 за две точки). Ступень кейса его больше не покупает;
    докстринги ступени кейса (`collect/plan.py`), сверки свежести (`cases/builder.py`) и пересчёта после неё
    (`workers/jobs.py`) говорят о стоимости трафика, а не о DR. Сметы цикла и второй кнопки считают шаг 2 и кейсы по
    одним и тем же проектам — их код не меняется.
-4. **Профиль units** (`scripts/units_profile.py`): DR — в строке шага 2; таблица `docs/UNITS_AND_SCORING.md`
-   перегенерирована `--write`, оракул `tests/test_units_profile.py` сверяет её с расчётом.
-5. **Экран «Пороги»** (`web/src/pages/thresholds/`). `rules.ts`: `drAbsMin` и строка «нужно N из M», где M — два или
-   три; `form.ts`: поле `drAbsMin`, пусто — `null` (L98); `ThresholdsForm.tsx`: поле «DR от, пунктов (пусто — DR не
-   считается)» и подпись «(0–3)».
-6. **Тесты.** `tests/test_two_of_three.py` — M170–M175, M177, M178 (правила на дельтах, разбор версии, план шага 2 и
-   кейса на базе тестов, профиль). M173 — карточка через `/api/projects/{id}` с журналом расхода. Экран — M176 в
+4. **Профиль units** (`scripts/units_profile.py`): DR — в строке шага 2; таблица `docs/UNITS_OPTIMIZATION.md`
+   перегенерирована `--write`, оракул `tests/test_units_profile.py` сверяет её с расчётом; числа вокруг таблицы и в
+   `docs/UNITS_AND_SCORING.md` — руками.
+5. **Экран «Пороги»** (`web/src/pages/thresholds/`). `rules.ts`: `drAbsMin`, `kwTop3PctMin` и строка «нужно N из M»,
+   где M — два или три; `form.ts`: поля `drAbsMin` и `kwTop3PctMin`, пусто — `null` (L98); `ThresholdsForm.tsx`: поля
+   «Ключи в топ-3 от, % (пусто — только топ-10)», «DR от, пунктов (пусто — DR не считается)» и подпись «(0–3)».
+6. **Тесты.** `tests/test_two_of_three.py` — M170–M175, M177, M179 (правила на дельтах, разбор версии, план шага 2 и
+   кейса на базе тестов); M178 — оракул профиля `tests/test_units_profile.py`. M173 — карточка через `/api/projects/{id}` с журналом расхода. Экран — M176 в
    `web/src/pages/__tests__/thresholds-edit.test.tsx` и тестах `rules.ts`. Прежние тесты, которые держали DR на
    ступени кейса (C9 в `test_collect_funnel.py`, E10 в `test_collect_case_step.py`, E7 в `test_cases_builder.py`),
    переписываются: решение 11.09.2026 «DR группу не определяет» отменено решением 02.12.
@@ -31,14 +35,14 @@
 
 | Файл | Что |
 |---|---|
-| `src/ahrefs_cases/classify/thresholds.py` | `dr_growth_abs_min`, `supporting_required` до 3, проверка достижимости |
-| `src/ahrefs_cases/classify/rules.py` | запись `dr_abs`, `SUPPORTING_METRICS` |
+| `src/ahrefs_cases/classify/thresholds.py` | `dr_growth_abs_min`, `kw_top3_growth_pct_min`, `supporting_required` до 3, проверка достижимости |
+| `src/ahrefs_cases/classify/rules.py` | записи `dr_abs` и `kw_top3_pct`, счёт по метрикам, `SUPPORTING_METRICS` |
 | `src/ahrefs_cases/collect/endpoints.py` | DR — ступень 2, докстринг |
 | `src/ahrefs_cases/collect/plan.py`, `src/ahrefs_cases/cases/builder.py`, `src/ahrefs_cases/workers/jobs.py` | докстринги и комментарий: ступень кейса покупает кривую позиций и стоимость трафика |
-| `scripts/units_profile.py`, `docs/UNITS_AND_SCORING.md` | профиль: DR на шаге 2 |
+| `scripts/units_profile.py`, `docs/UNITS_OPTIMIZATION.md`, `docs/UNITS_AND_SCORING.md` | профиль: DR на шаге 2; таблица ступеней и подтверждающие метрики |
 | `web/src/pages/thresholds/rules.ts`, `form.ts`, `ThresholdsForm.tsx` | порог DR словами и полем |
 | `web/src/test/thresholds.tsx` | версия с порогом DR для тестов экрана |
-| `tests/test_two_of_three.py` | M170–M175, M177, M178 |
+| `tests/test_two_of_three.py`, `tests/test_units_profile.py` | M170–M175, M177, M179; M178 |
 | `tests/test_collect_funnel.py`, `tests/test_collect_case_step.py`, `tests/test_cases_builder.py` | C9, E10, E7 — DR на шаге 2 |
 | `web/src/pages/__tests__/thresholds-edit.test.tsx` | M176 |
 | `docs/FINDINGS.md` | Z71 |
@@ -56,8 +60,10 @@
   задаёт, читался бы проваленным (L18), а объяснения прежних вердиктов изменились бы без смены версии.
 - **DR и на шаге 2, и на ступени кейса как запасной** — отклонено, потому что у спеки одна ступень (`stage`), а кейсы —
   подмножество кандидатов: кому кейс положен, тот прошёл шаг 2 и DR уже купил (кэш плана видит покупку, L151).
-- **Отдельное условие топ-3 четвёртой метрикой** — отклонено, потому что названы три метрики; засчитывать
-  ли рост одного топ-3 внутри метрики ключей — вопрос ему (Out of scope).
+- **Отдельное условие топ-3 четвёртой метрикой** — отклонено, потому что названы три метрики, и топ-3 у
+  него — часть метрики ключей: ключ, ушедший в топ-3, был бы засчитан дважды.
+- **Топ-3 только в коде, без порога версии** — отклонено, потому что нужен ли он — вопрос открыт: порог в версии
+  позволяет ответить на калибровке без кода, а пусто — оставляет прежнее «только топ-10».
 - **Новые пороги в сиде умолчаний** — отклонено, потому что прод хранит `0.0.0-default` без порога DR, и одно имя
   версии называло бы разные пороги в разных базах.
 

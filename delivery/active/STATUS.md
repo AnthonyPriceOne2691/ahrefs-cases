@@ -5,12 +5,12 @@
 - **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
 - **class:** M
 - **kind:** feature
-- **repro_test:** tests/test_two_of_three.py (M170–M175, M177, M178)
+- **repro_test:** tests/test_two_of_three.py (M170–M175, M177, M179), tests/test_units_profile.py (M178)
 - **diagnosis:** n/a reason=причина названа кодом: подтверждающих метрик у групп две (`rules._supporting`), `supporting_required` разбор ограничивает двумя (`thresholds.GroupRule`), а DR покупается после классификации (`DOMAIN_RATING_HISTORY.stage == 3`)
 - **phase:** plan
 - **builder:** agent:claude
 - **verifier:** human:anthony
-- **human_ok_spec:** deferred reason=подпись владельца — позже; примеры M170–M178 уходят на подпись до слияния
+- **human_ok_spec:** deferred reason=подпись владельца — позже; примеры M170–M179 уходят на подпись до слияния
 - **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
