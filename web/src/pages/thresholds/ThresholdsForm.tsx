@@ -42,6 +42,25 @@ function Num({
   );
 }
 
+/** Рост с нуля в штуках (Z72): от нуля процента нет, и решает прирост. Отдельно, потому что
+ *  `GroupFieldset` с ними переросла восемьдесят строк, а планка предупреждений ESLint — ноль. */
+function FromZeroFields({ fields, onChange }: Omit<GroupProps, 'title'>) {
+  return (
+    <>
+      <Num
+        label="Ссылающиеся домены с нуля: прирост от, доменов (пусто — не засчитываются)"
+        value={fields.refdomainsFromZeroMin}
+        onChange={(refdomainsFromZeroMin) => onChange({ refdomainsFromZeroMin })}
+      />
+      <Num
+        label="Ключи с нуля: прирост от, ключей (пусто — не засчитываются)"
+        value={fields.kwFromZeroMin}
+        onChange={(kwFromZeroMin) => onChange({ kwFromZeroMin })}
+      />
+    </>
+  );
+}
+
 function GroupFieldset({ title, fields, onChange }: GroupProps) {
   return (
     <Stack gap="xs">
@@ -98,6 +117,7 @@ function GroupFieldset({ title, fields, onChange }: GroupProps) {
           value={fields.drAbsMin}
           onChange={(drAbsMin) => onChange({ drAbsMin })}
         />
+        <FromZeroFields fields={fields} onChange={onChange} />
         <Num
           label="Не раньше, месяцев после старта"
           value={fields.minMonths}

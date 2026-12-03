@@ -26,6 +26,8 @@ export interface GroupFields {
   kwTop10PctMin: Field;
   kwTop3PctMin: Field;
   drAbsMin: Field;
+  refdomainsFromZeroMin: Field;
+  kwFromZeroMin: Field;
   minMonths: Field;
 }
 
@@ -55,6 +57,8 @@ const EMPTY_GROUP: GroupFields = {
   kwTop10PctMin: '',
   kwTop3PctMin: '',
   drAbsMin: '',
+  refdomainsFromZeroMin: '',
+  kwFromZeroMin: '',
   minMonths: '',
 };
 
@@ -75,6 +79,8 @@ export function valuesFrom(payload: Record<string, unknown>): FormValues {
       kwTop10PctMin: field(source.kwTop10PctMin),
       kwTop3PctMin: field(source.kwTop3PctMin),
       drAbsMin: field(source.drAbsMin),
+      refdomainsFromZeroMin: field(source.refdomainsFromZeroMin),
+      kwFromZeroMin: field(source.kwFromZeroMin),
       minMonths: field(source.minMonths),
     };
   };
@@ -139,6 +145,9 @@ function applyGroup(target: Record<string, unknown>, fields: GroupFields): void 
   // отклонит — «рост от нуля» засчитывал бы сайт без роста.
   supporting.kw_top3_growth_pct_min = orNull(fields.kwTop3PctMin);
   supporting.dr_growth_abs_min = orNull(fields.drAbsMin);
+  // Рост с нуля в штуках (Z72): пусто — с нуля не засчитывается, как до порогов.
+  supporting.refdomains_from_zero_abs_min = orNull(fields.refdomainsFromZeroMin);
+  supporting.kw_from_zero_abs_min = orNull(fields.kwFromZeroMin);
   target.min_months_after_start = value(fields.minMonths);
 }
 
