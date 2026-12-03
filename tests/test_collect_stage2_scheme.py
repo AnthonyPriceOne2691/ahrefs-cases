@@ -135,7 +135,7 @@ async def test_schemes_are_counted_per_endpoint(db_session: AsyncSession) -> Non
     03.12.2026 на шаге 2 и DR (M177) — и расхождение вернулось: ключи и ссылки
     идут точками, DR историей. Отчёт считает **проекты** по каждому endpoint'у,
     а не задачи — у пары их может быть две, и счёт по задачам дал бы число,
-    которого нет ни у кого на экране (L13).
+    которого нет ни у кого на экране.
     """
     project = await _project(db_session, "mixed.example.com")
 
