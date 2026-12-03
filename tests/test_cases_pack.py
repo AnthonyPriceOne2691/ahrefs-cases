@@ -26,6 +26,7 @@ from zipfile import ZipFile
 import pytest
 from sqlalchemy import select
 from tests.owned_rows import delete_owned, isolated_ruleset
+from tests.settled import SETTLED
 
 from ahrefs_cases.cli.case_commands import EXIT_CONTENT_BLOCKED, pack_cases
 from ahrefs_cases.storage._enums import CaseStatus, Group, Metric, MetricSource
@@ -167,6 +168,10 @@ def _seed(write: Write, *campaigns: Campaign) -> None:
                 point_a=_point(campaign.start, campaign.before),
                 point_b=_point(campaign.end, campaign.after),
                 source=MetricSource.FIXTURE,
+                # Вердикт вынесен, когда кампания уже кончилась: по дню вердикта сверка
+                # кейса восстанавливает конец измерения (Z65), а вторая кампания
+                # кончается 01.12.2026 — по настоящим часам месяц ещё не полный.
+                decided_at=datetime.combine(SETTLED, datetime.min.time(), tzinfo=UTC),
             )
             session.add(verdict)  # type: ignore[attr-defined]
             await session.flush()  # type: ignore[attr-defined]

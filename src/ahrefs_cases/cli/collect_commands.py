@@ -22,6 +22,7 @@ from __future__ import annotations
 import csv
 import io
 import sys
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
@@ -62,6 +63,11 @@ _EXIT_RUN_FAILED = 3
 _EXIT_CONTENT_BLOCKED = 4
 _EXIT_BUSY = 5
 _EXIT_INTERRUPTED = 130
+
+
+def _today() -> date:
+    """Календарный «сегодня» команды: от него считается конец измерения (Z65)."""
+    return date.today()  # noqa: DTZ011 — конец измерения по календарю
 
 
 async def _intake(reference: str) -> int:
@@ -219,7 +225,9 @@ async def _stage2(*, refresh: bool = False, only: list[str] | None = None) -> in
     async with get_sessionmaker()() as session:
         await seed_thresholds(session)
         projects = list((await _scoped_projects(session, only)).all())
-        candidates = await stage2_candidates(session, projects, source=provider_source())
+        candidates = await stage2_candidates(
+            session, projects, source=provider_source(), today=_today()
+        )
         if not candidates:
             print("кандидатов нет: шаг 2 не нужен — за «плохих» дорогие метрики не платятся")
             return 0
@@ -292,7 +300,7 @@ async def _classify(chosen: MetricSource | None = None) -> int:
     """
     async with get_sessionmaker()() as session:
         await seed_thresholds(session)
-        report = await classify_all(session, source=reading_source(chosen))
+        report = await classify_all(session, source=reading_source(chosen), today=_today())
         await session.commit()
     print("\n".join(report.as_lines()))
     return 0 if report.total else 1
@@ -310,7 +318,7 @@ async def _recalc(version: str, *, make_active: bool, chosen: MetricSource | Non
         try:
             if make_active:
                 await activate(session, version)
-            report = await recalc(session, version, source=reading_source(chosen))
+            report = await recalc(session, version, source=reading_source(chosen), today=_today())
         except ThresholdsError as exc:
             print(f"пересчёт не выполнен: {exc}", file=sys.stderr)
             return _EXIT_BAD_SOURCE
@@ -329,7 +337,7 @@ async def _preview(version: str, chosen: MetricSource | None = None) -> int:
     async with get_sessionmaker()() as session:
         await seed_thresholds(session)
         try:
-            report = await preview(session, version, source=reading_source(chosen))
+            report = await preview(session, version, source=reading_source(chosen), today=_today())
         except ThresholdsError as exc:
             print(f"предпросмотр не выполнен: {exc}", file=sys.stderr)
             return _EXIT_BAD_SOURCE
@@ -392,7 +400,9 @@ async def _explain(domain: str, chosen: MetricSource | None = None) -> int:
         verdicts = [
             (
                 project,
-                await classify_project(session, project, ruleset, source=reading_source(chosen)),
+                await classify_project(
+                    session, project, ruleset, source=reading_source(chosen), today=_today()
+                ),
             )
             for project in projects
         ]

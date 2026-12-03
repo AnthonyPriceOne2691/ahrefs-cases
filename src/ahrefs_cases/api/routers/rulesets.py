@@ -16,6 +16,7 @@ Building и Owner, пользователь их не правит — и ров
 from __future__ import annotations
 
 import logging
+from datetime import date
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -124,7 +125,12 @@ async def preview_ruleset(version: str, session: SessionDep, _: ReadDep = None) 
     try:
         # Источник называется явно: умолчание `FIXTURE` в бою показало бы
         # «никто не сменит группу» по пустым рядам (третье повторение L53).
-        report = await preview_report(session, version, source=configured_source())
+        report = await preview_report(
+            session,
+            version,
+            source=configured_source(),
+            today=date.today(),  # noqa: DTZ011 — конец измерения по календарю
+        )
     except ThresholdsError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return PreviewView(
@@ -163,7 +169,12 @@ async def recalc_ruleset(version: str, session: SessionDep, _: EditDep = None) -
     """
     await hold_work(session)
     try:
-        report = await recalc(session, version, source=configured_source())
+        report = await recalc(
+            session,
+            version,
+            source=configured_source(),
+            today=date.today(),  # noqa: DTZ011 — конец измерения по календарю
+        )
     except ThresholdsError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return {"version": version, "lines": report.as_lines()}

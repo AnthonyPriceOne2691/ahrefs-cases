@@ -19,6 +19,7 @@ from datetime import date
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.settled import SETTLED
 
 from ahrefs_cases import config
 from ahrefs_cases.classify.candidates import stage2_candidates
@@ -74,7 +75,7 @@ async def _candidates(session: AsyncSession) -> list[int]:
     """Кандидаты шага 2 по действующим порогам — той же мерой, что вердикт."""
     await seed_thresholds(session)
     projects = list((await session.execute(select(Project))).scalars().all())
-    return await stage2_candidates(session, projects, source=MetricSource.FIXTURE)
+    return await stage2_candidates(session, projects, source=MetricSource.FIXTURE, today=SETTLED)
 
 
 async def test_prefilter_keeps_growth_and_drops_decline(db_session: AsyncSession) -> None:
@@ -204,7 +205,9 @@ async def test_funnel_measures_growth_like_classification(db_session: AsyncSessi
     await db_session.flush()
 
     крайние = сезон[-1] / сезон[0]
-    candidates = await stage2_candidates(db_session, [project], source=MetricSource.FIXTURE)
+    candidates = await stage2_candidates(
+        db_session, [project], source=MetricSource.FIXTURE, today=SETTLED
+    )
 
     assert крайние < 1.0, "крайними точками ряд выглядит падающим — на этом и ловились"
     assert candidates == [project.id], "по мере вердикта проект вырос и обязан быть кандидатом"

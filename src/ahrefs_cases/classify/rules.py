@@ -113,6 +113,10 @@ class Evidence:
     period_start: date | None = None
     unbought: str = ""
     """Месяцы, которых версия порогов просит, а никто не покупал."""
+    measured_until: date | None = None
+    """Конец периода позже последнего полного месяца — по какой день посчитано (Z65)."""
+    waiting: str = ""
+    """Мерить ещё нечего — почему, словами журнала прогона (`scheme.not_started_reason`)."""
 
 
 def decide(
@@ -147,7 +151,12 @@ def decide(
             )
         )
     truncated = [
-        *_truncated_history(facts.history_starts_at, facts.period_start),
+        *_truncated_history(
+            facts.history_starts_at,
+            facts.period_start,
+            facts.point_a.at if facts.point_a is not None else None,
+        ),
+        *_period_ongoing(facts.measured_until, facts.waiting),
         *short_windows,
     ]
     if blockers:
@@ -207,7 +216,11 @@ def _short_windows(point_a: Point | None, point_b: Point, windows: Windows) -> l
     return reasons
 
 
-def _truncated_history(history_starts_at: date | None, period_start: date | None) -> list[Reason]:
+def _truncated_history(
+    history_starts_at: date | None,
+    period_start: date | None,
+    anchored_at: date | None = None,
+) -> list[Reason]:
     """История начинается позже старта работ — точка А не про старт.
 
     Так бывает, когда период работ длиннее доступной глубины
@@ -217,13 +230,19 @@ def _truncated_history(history_starts_at: date | None, period_start: date | None
 
     Запись справочная — группу она не меняет. Решать, годится ли такой кейс,
     будет человек, а его дело — узнать (Z5 в docs/FINDINGS.md).
+
+    Отставание в месяц обычно молчит: о нём говорит `_short_windows` («точка А
+    по одному месяцу из двух»). Но если точку А перенесли на первый месяц истории
+    (`points.point_a_anchor`, Z67), окно у неё полное, и сказать больше некому —
+    тогда запись есть при любом отставании (урок L129).
     """
     if history_starts_at is None or period_start is None:
         return []
     months_late = (history_starts_at.year - period_start.year) * 12 + (
         history_starts_at.month - period_start.month
     )
-    if months_late <= 1:
+    moved = anchored_at is not None and anchored_at != period_start
+    if months_late <= 1 and not moved:
         return []
     return [
         Reason(
@@ -235,6 +254,32 @@ def _truncated_history(history_starts_at: date | None, period_start: date | None
                 "история начинается позже старта работ: точка А посчитана не от начала "
                 "периода, и «рост А → Б» описывает не весь срок работ"
             ),
+            decisive=False,
+        )
+    ]
+
+
+def _period_ongoing(measured_until: date | None, waiting: str = "") -> list[Reason]:
+    """Период работ ещё идёт — посчитано не по его концу, а по последнему полному месяцу.
+
+    Справкой, а не блокером: вердикт по уже прошедшей части законен, но читатель
+    кейса обязан знать, что «Б» — не конец работ (Z65, прогон 10.11). Мерить ещё
+    нечего — «посчитано по» назвало бы день раньше старта: справка говорит причину
+    теми же словами, что журнал прогона (стенд 02.12).
+    """
+    if waiting:
+        note = waiting
+    elif measured_until is not None:
+        note = f"период работ ещё идёт: посчитано по {measured_until:%d.%m.%Y}"
+    else:
+        return []
+    return [
+        Reason(
+            subject="period_ongoing",
+            fact=None,
+            threshold=None,
+            passed=False,
+            note=note,
             decisive=False,
         )
     ]

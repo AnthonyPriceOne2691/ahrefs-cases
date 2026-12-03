@@ -39,7 +39,7 @@ async def cycle_estimate(session: AsyncSession, only: Sequence[int]) -> RunEstim
     projects = list((await session.execute(stmt)).scalars().all())
     first = await build_stage1_plan(session, projects, source=source, now=today, windows=windows)
     unknown = {task.project_id for task in first.tasks}
-    wanted = set(await stage2_candidates(session, projects, source=source)) | unknown
+    wanted = set(await stage2_candidates(session, projects, source=source, today=today)) | unknown
     chosen = [project for project in projects if project.id in wanted]
     second = await build_stage2_plan(session, chosen, source=source, now=today, windows=windows)
     case = await build_case_plan(session, chosen, source=source, now=today, windows=windows)

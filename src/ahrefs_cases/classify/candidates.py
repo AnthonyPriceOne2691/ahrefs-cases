@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from datetime import date
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -53,6 +54,7 @@ async def stage2_candidates(
     projects: Sequence[Project],
     *,
     source: MetricSource,
+    today: date,
 ) -> list[int]:
     """Проекты, которым стоит купить дорогие метрики шага 2.
 
@@ -67,7 +69,7 @@ async def stage2_candidates(
     ruleset = await active_ruleset(session)
     chosen = [
         item.project.id
-        for item in await evaluate(session, projects, ruleset, source=source)
+        for item in await evaluate(session, projects, ruleset, source=source, today=today)
         if item.computed.decision.group in _WORTH_PAYING
     ]
     logger.info(
