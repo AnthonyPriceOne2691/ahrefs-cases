@@ -25,11 +25,13 @@ import { missingRequired, payloadFrom, valuesFrom } from './form';
 function FormBlock({
   values,
   saving,
+  error,
   onChange,
   onSave,
 }: {
   values: FormValues;
   saving: boolean;
+  error: string | null;
   onChange: (patch: Partial<FormValues>) => void;
   onSave: (values: FormValues) => void;
 }) {
@@ -45,6 +47,9 @@ function FormBlock({
           <Text size="xs">{empty.join('; ')}</Text>
         </Alert>
       )}
+      {/* Отказ сохранения — над кнопкой, которую только что нажали: на странице под
+          затемнением окна его не видно, а внизу окна — за краем экрана (Z70). */}
+      <Failure text={error} />
       <Button
         loading={saving}
         disabled={values.version.trim() === '' || empty.length > 0}
@@ -120,10 +125,14 @@ function EditWindow({
     >
       <Stack gap="md">
         {values && (
-          <FormBlock values={values} saving={saving} onChange={onChange} onSave={onSave} />
+          <FormBlock
+            values={values}
+            saving={saving}
+            error={error}
+            onChange={onChange}
+            onSave={onSave}
+          />
         )}
-        {/* Отказ сохранения — в окне: на странице под затемнением его не видно (Z70). */}
-        <Failure text={error} />
       </Stack>
     </Modal>
   );
