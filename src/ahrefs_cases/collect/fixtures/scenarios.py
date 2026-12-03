@@ -30,6 +30,9 @@ class ScenarioName(StrEnum):
     """Домен без истории: молодой сайт или Ahrefs его не знает. Не форма, а её
     отсутствие — но приходит из того же места и обязана обрабатываться штатно
     (пример B11), иначе один такой домен уронит прогон на сотню."""
+    LAUNCH = "launch"
+    """Запуск нового сайта: Ahrefs знает домен, а трафика в первые месяцы нет —
+    месяцы есть, визитов ноль. Точка А — ноль, процента роста нет (Z69)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +52,8 @@ class ScenarioShape:
     tail_months: int = 0
     spike_month: int | None = None
     """Месяц скачка ссылочного: `refdomains` прыгает втрое и остаётся."""
+    zero_months: int = 0
+    """Первые месяцы истории с нулём трафика: месяцы в серии есть, визитов нет."""
 
 
 SHAPES: dict[ScenarioName, ScenarioShape] = {
@@ -64,6 +69,7 @@ SHAPES: dict[ScenarioName, ScenarioShape] = {
         traffic_growth=1.45, refdomains_growth=3.4, spike_month=8
     ),
     ScenarioName.EMPTY: ScenarioShape(traffic_growth=1.0, months=0),
+    ScenarioName.LAUNCH: ScenarioShape(traffic_growth=2.0, refdomains_growth=1.8, zero_months=4),
 }
 """Числа подобраны против порогов Приложения А, но пороги Ф3 будут писаться
 против **этих форм**, а не наоборот: подгонять сценарии под пороги значит

@@ -120,3 +120,4 @@ domains:
   young.example.com: empty            # молодой домен: Ahrefs его ещё не знает
   hole.example.com: data_hole         # B8: месяцев нет, а не нули
   short.example.com: short_history    # B9: четыре месяца при периоде работ в полтора года
+  launch.example.com: launch          # Z69: первые месяцы — ноль визитов, рост с нуля

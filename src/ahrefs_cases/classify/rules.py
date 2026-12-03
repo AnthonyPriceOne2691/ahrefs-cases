@@ -16,9 +16,9 @@ from datetime import date
 from types import MappingProxyType
 from typing import Any
 
-from ahrefs_cases.classify.deltas import Deltas
+from ahrefs_cases.classify.deltas import Delta, Deltas
 from ahrefs_cases.classify.points import Point
-from ahrefs_cases.classify.thresholds import GroupRule, Thresholds, Windows
+from ahrefs_cases.classify.thresholds import GroupRule, Thresholds, TrafficRule, Windows
 from ahrefs_cases.storage._enums import Group, Metric
 
 _TRAFFIC = Metric.ORG_TRAFFIC
@@ -349,29 +349,7 @@ def _check_group(
     deltas: Deltas, rule: GroupRule, months_after_start: int, *, name: str
 ) -> list[Reason]:
     """Условия одной группы: главная метрика, подтверждающие, длительность."""
-    traffic = deltas.metric(_TRAFFIC)
-    pct = traffic.pct if traffic else None
-    absolute = traffic.absolute if traffic else 0.0
-
-    reasons = [
-        Reason(
-            subject=f"{name}.org_traffic_pct",
-            fact=pct,
-            threshold=rule.org_traffic.growth_pct_min,
-            passed=pct is not None and pct >= rule.org_traffic.growth_pct_min,
-            note="рост органического трафика в процентах",
-        )
-    ]
-    if rule.org_traffic.growth_abs_min is not None:
-        reasons.append(
-            Reason(
-                subject=f"{name}.org_traffic_abs",
-                fact=absolute,
-                threshold=rule.org_traffic.growth_abs_min,
-                passed=absolute >= rule.org_traffic.growth_abs_min,
-                note="абсолютный прирост визитов в месяц",
-            )
-        )
+    reasons = _traffic(deltas.metric(_TRAFFIC), rule.org_traffic, name=name)
     reasons.extend(_supporting(deltas, rule, name=name))
     reasons.append(
         Reason(
@@ -382,6 +360,52 @@ def _check_group(
             note="месяцев данных после старта работ",
         )
     )
+    return reasons
+
+
+def _traffic(traffic: Delta | None, rule: TrafficRule, *, name: str) -> list[Reason]:
+    """Условие главной метрики: рост в процентах и прирост — или рост с нуля (Z69).
+
+    От нуля процента нет (`deltas.delta_of`). Порог роста с нуля задан — решает
+    прирост, а процент и прирост к нулю не применимы и в объяснение не идут: там
+    они читались бы проваленными. Порога нет — проект в группу не проходит, как
+    до порога, и запись процента говорит почему, а не стоит прочерком.
+    """
+    pct = traffic.pct if traffic else None
+    absolute = traffic.absolute if traffic else 0.0
+    from_zero = traffic is not None and pct is None
+    if from_zero and rule.from_zero_abs_min is not None:
+        return [
+            Reason(
+                subject=f"{name}.org_traffic_from_zero",
+                fact=absolute,
+                threshold=rule.from_zero_abs_min,
+                passed=absolute >= rule.from_zero_abs_min,
+                note="рост с нуля: в точке А трафика не было — прирост визитов в месяц",
+            )
+        ]
+    note = "рост органического трафика в процентах"
+    if from_zero:
+        note = "в точке А трафика не было: процента нет, а порога роста с нуля в версии нет"
+    reasons = [
+        Reason(
+            subject=f"{name}.org_traffic_pct",
+            fact=pct,
+            threshold=rule.growth_pct_min,
+            passed=pct is not None and pct >= rule.growth_pct_min,
+            note=note,
+        )
+    ]
+    if rule.growth_abs_min is not None:
+        reasons.append(
+            Reason(
+                subject=f"{name}.org_traffic_abs",
+                fact=absolute,
+                threshold=rule.growth_abs_min,
+                passed=absolute >= rule.growth_abs_min,
+                note="абсолютный прирост визитов в месяц",
+            )
+        )
     return reasons
 
 

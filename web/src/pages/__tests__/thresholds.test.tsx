@@ -10,7 +10,14 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { forgetToken, rememberToken } from '../../api/client';
-import { PAYLOAD, me, ruleset, server, showThresholds } from '../../test/thresholds';
+import {
+  PAYLOAD,
+  PAYLOAD_FROM_ZERO,
+  me,
+  ruleset,
+  server,
+  showThresholds,
+} from '../../test/thresholds';
 
 const ME = me(['read', 'edit_thresholds']);
 
@@ -60,6 +67,40 @@ describe('действующая версия', () => {
     expect(
       screen.getByText('Сюда же попадает сильный рост в процентах при малом приросте в визитах'),
     ).toBeInTheDocument();
+  });
+
+  it('M166: порог роста с нуля словами в условиях обеих групп', async () => {
+    server({
+      'GET /api/auth/me': ME,
+      'GET /api/rulesets': { status: 200, body: [ruleset('2026-12-A', true, PAYLOAD_FROM_ZERO)] },
+    });
+
+    showThresholds();
+    await openVersion('2026-12-A');
+
+    expect(
+      await screen.findByText('Рост с нуля (в точке А трафика не было) — прирост от 500 визитов'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Рост с нуля (в точке А трафика не было) — прирост от 100 визитов'),
+    ).toBeInTheDocument();
+  });
+
+  it('M166: у версии без порога роста с нуля экран говорит, что порога нет', async () => {
+    server({
+      'GET /api/auth/me': ME,
+      'GET /api/rulesets': { status: 200, body: [ruleset('2026-09-I', true)] },
+    });
+
+    showThresholds();
+    await openVersion();
+    await screen.findByText('Рост трафика от 100 %');
+
+    expect(
+      screen.getAllByText(
+        'Рост с нуля: порог не задан — проект без трафика в точке А в группу не проходит',
+      ),
+    ).toHaveLength(2);
   });
 
   it('ноль в ограничителе — «не задано», а не порог, равный нулю', async () => {

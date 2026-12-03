@@ -67,6 +67,11 @@ function GroupFieldset({ title, fields, onChange }: GroupProps) {
           onChange={(growthAbsMin) => onChange({ growthAbsMin })}
         />
         <Num
+          label="Рост с нуля: прирост от, визитов (пусто — порога нет)"
+          value={fields.fromZeroAbsMin}
+          onChange={(fromZeroAbsMin) => onChange({ fromZeroAbsMin })}
+        />
+        <Num
           label="Подтверждающих метрик нужно (0–2)"
           value={fields.supportingRequired}
           onChange={(supportingRequired) =>

@@ -18,6 +18,7 @@ export interface GroupRule {
   growthAbsMin: number | null;
   growthPctMax: number | null;
   orHighPctLowAbs: boolean;
+  fromZeroAbsMin: number | null;
   supportingRequired: number | null;
   refdomainsPctMin: number | null;
   kwTop10PctMin: number | null;
@@ -70,6 +71,7 @@ function group(payload: unknown, name: string): GroupRule | null {
     growthAbsMin: num(payload, 'groups', name, 'org_traffic', 'growth_abs_min'),
     growthPctMax: num(payload, 'groups', name, 'org_traffic', 'growth_pct_max'),
     orHighPctLowAbs: bool(payload, 'groups', name, 'org_traffic', 'or_high_pct_low_abs'),
+    fromZeroAbsMin: num(payload, 'groups', name, 'org_traffic', 'from_zero_abs_min'),
     supportingRequired: num(payload, 'groups', name, 'supporting_required'),
     refdomainsPctMin: num(payload, 'groups', name, 'supporting', 'refdomains_growth_pct_min'),
     kwTop10PctMin: num(payload, 'groups', name, 'supporting', 'kw_top10_growth_pct_min'),
@@ -129,6 +131,14 @@ function trafficLines(rule: GroupRule): string[] {
     // попадает и сильный процент с маленьким абсолютным приростом.
     lines.push('Сюда же попадает сильный рост в процентах при малом приросте в визитах');
   }
+
+  // Рост с нуля (Z69): от нулевой базы процента нет, и решает прирост. Порога нет —
+  // такой проект в группу не проходит, и экран говорит это, а не молчит.
+  lines.push(
+    rule.fromZeroAbsMin === null
+      ? 'Рост с нуля: порог не задан — проект без трафика в точке А в группу не проходит'
+      : `Рост с нуля (в точке А трафика не было) — прирост от ${visits(rule.fromZeroAbsMin)}`,
+  );
 
   return lines;
 }
