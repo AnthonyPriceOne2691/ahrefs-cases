@@ -2,7 +2,7 @@
 
 Спека — `spec.md` (M170–M178), план и уроки — `plan.md`.
 
-- [ ] T1. Тесты M170–M175, M177, M179 (`tests/test_two_of_three.py`), M178 (`tests/test_units_profile.py`) и M176
+- [x] T1. Тесты M170–M175, M177, M179 (`tests/test_two_of_three.py`), M178 (`tests/test_units_profile.py`) и M176
       (экран) — красные на коде базы.
 - [ ] T2. Модель порогов: `dr_growth_abs_min`, `kw_top3_growth_pct_min`, `supporting_required` до 3, отказ
       недостижимой версии (M175).

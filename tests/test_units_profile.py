@@ -52,16 +52,18 @@ def _total(**profile: int) -> int:
 
 
 def test_the_run_by_the_sheet_costs_what_we_tell_the_customer() -> None:
-    """E1: профиль ТЗ — N units, N на домен.
+    """M178: профиль ТЗ — N units, N на домен (было N и N).
 
     Число зафиксировано здесь, потому что под него просят боевой лимит:
     сдвинулось — значит поменялась цена или схема, и
     разговор с заказчиком надо повторить, а не молча переписать документ.
+    Сдвинул его DR: он стал третьей подтверждающей метрикой и покупается на
+    шаге 2 тридцати кандидатам (+1 500), а не на ступени кейса десяти (−500).
     """
     total = _total(**_TZ_PROFILE)
 
     assert total == ...
-    assert round(total / _TZ_PROFILE["projects"]) == 290
+    assert round(total / _TZ_PROFILE["projects"]) == 300
 
 
 def test_documents_carry_the_number_the_model_computes() -> None:

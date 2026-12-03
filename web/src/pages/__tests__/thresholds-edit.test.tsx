@@ -12,7 +12,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { forgetToken, rememberToken } from '../../api/client';
 import type { Call, Reply } from '../../test/thresholds';
-import { PAYLOAD_FROM_ZERO, me, ruleset, server, showThresholds } from '../../test/thresholds';
+import {
+  PAYLOAD_DR,
+  PAYLOAD_FROM_ZERO,
+  me,
+  ruleset,
+  server,
+  showThresholds,
+} from '../../test/thresholds';
 
 const PREVIEW = {
   version: '2026-09-II',
@@ -160,6 +167,60 @@ describe('рост с нуля', () => {
     };
     expect(payload.groups.good?.org_traffic.from_zero_abs_min).toBe(500);
     expect(payload.groups.medium?.org_traffic.from_zero_abs_min).toBeNull();
+  });
+});
+
+interface SavedGroup {
+  supporting: Record<string, unknown>;
+  supporting_required: number;
+}
+
+/** Поля одной подписи: в форме сначала «хороший», потом «средний». */
+function pairOf(label: string): [HTMLElement, HTMLElement] {
+  const [good, medium] = screen.getAllByLabelText(label);
+  if (!good || !medium) throw new Error(`полей «${label}» нет`);
+  return [good, medium];
+}
+
+/** Группы версии, ушедшей на сервер при сохранении. */
+function savedGroups(calls: Call[]): { good: SavedGroup; medium: SavedGroup } {
+  const saved = calls.find((call) => call.url === '/api/rulesets' && call.method === 'POST');
+  const payload = saved?.body?.payload as { groups: { good: SavedGroup; medium: SavedGroup } };
+  return payload.groups;
+}
+
+describe('пороги DR и топ-3 (M176)', () => {
+  it('M176: поля DR и топ-3 заполнены значениями основы, очищенное уходит null, число — числом', async () => {
+    const { calls } = server({
+      'GET /api/auth/me': ME_EDIT,
+      'GET /api/rulesets': { status: 200, body: [ruleset('2026-12-B', true, PAYLOAD_DR)] },
+      'POST /api/rulesets': SAVED,
+      'POST /api/rulesets/2026-09-II/preview': { status: 200, body: PREVIEW },
+    });
+
+    showThresholds();
+    await openForm();
+    const [хорошийДР, среднийДР] = pairOf('DR от, пунктов (пусто — DR не считается)');
+    const [хорошийТоп3, среднийТоп3] = pairOf('Ключи в топ-3 от, % (пусто — только топ-10)');
+    expect(хорошийДР).toHaveValue('5');
+    expect(среднийДР).toHaveValue('');
+    expect(хорошийТоп3).toHaveValue('50');
+    expect(среднийТоп3).toHaveValue('');
+    expect(screen.getAllByLabelText('Подтверждающих метрик нужно (0–3)')).toHaveLength(2);
+    await userEvent.clear(хорошийДР);
+    await userEvent.type(среднийДР, '3');
+    await userEvent.clear(хорошийТоп3);
+    await userEvent.type(среднийТоп3, '40');
+    await userEvent.click(screen.getByRole('button', { name: /Сохранить версию/ }));
+
+    await waitFor(() => expect(calls.some((call) => call.method === 'POST')).toBe(true));
+    const { good, medium } = savedGroups(calls);
+    expect(good.supporting).toMatchObject({
+      dr_growth_abs_min: null,
+      kw_top3_growth_pct_min: null,
+    });
+    expect(medium.supporting).toMatchObject({ dr_growth_abs_min: 3, kw_top3_growth_pct_min: 40 });
+    expect(good.supporting_required).toBe(2);
   });
 });
 

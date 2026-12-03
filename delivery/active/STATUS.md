@@ -7,7 +7,7 @@
 - **kind:** feature
 - **repro_test:** tests/test_two_of_three.py (M170–M175, M177, M179), tests/test_units_profile.py (M178)
 - **diagnosis:** n/a reason=причина названа кодом: подтверждающих метрик у групп две (`rules._supporting`), `supporting_required` разбор ограничивает двумя (`thresholds.GroupRule`), а DR покупается после классификации (`DOMAIN_RATING_HISTORY.stage == 3`)
-- **phase:** plan
+- **phase:** implement
 - **builder:** agent:claude
 - **verifier:** human:anthony
 - **human_ok_spec:** deferred reason=подпись владельца — позже; примеры M170–M179 уходят на подпись до слияния
