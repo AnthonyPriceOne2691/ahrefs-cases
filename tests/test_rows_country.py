@@ -16,6 +16,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.settled import SETTLED
 
 from ahrefs_cases.api.routers.projects import project_card
 from ahrefs_cases.cases.model import CaseData, Change, Period
@@ -90,10 +91,10 @@ async def test_twins_share_months_only_within_one_country(
     await collect_projects(db_session, [bought], AhrefsFixture(), quota=QUOTA, now=NOW)
 
     to_de = await share_twin_points(
-        db_session, [by_de], source=MetricSource.FIXTURE, windows=PointWindows()
+        db_session, [by_de], source=MetricSource.FIXTURE, windows=PointWindows(), today=SETTLED
     )
     to_us = await share_twin_points(
-        db_session, [other_us], source=MetricSource.FIXTURE, windows=PointWindows()
+        db_session, [other_us], source=MetricSource.FIXTURE, windows=PointWindows(), today=SETTLED
     )
 
     assert to_de == 0, "кампания по DE получила месяцы, купленные по US"

@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from ahrefs_cases import config
-from ahrefs_cases.collect.scheme import PointWindows, history_span
+from ahrefs_cases.collect.scheme import PointWindows, history_span, not_started
 from ahrefs_cases.storage._enums import CASE_OUTCOMES, Metric, MetricSource, RunItemOutcome
 from ahrefs_cases.storage.geo import ahrefs_country
 from ahrefs_cases.storage.models.metric_point import MetricPoint
@@ -58,6 +58,7 @@ async def share_twin_points(
     *,
     source: MetricSource,
     windows: PointWindows,
+    today: date,
 ) -> int:
     """Перенести проекту месяцы, уже купленные по тому же домену и режиму.
 
@@ -84,11 +85,15 @@ async def share_twin_points(
     """
     shared = 0
     for project in projects:
+        # Мерить нечего — и переносить нечего: окно перевернулось бы (L26).
+        if not_started(project.period_start, project.period_end, today):
+            continue
         span = history_span(
             period_start=project.period_start,
             period_end=project.period_end,
             windows=windows,
             max_history_months=config.ahrefs.max_history_months,
+            today=today,
         )
         twins = (
             select(Project.id)

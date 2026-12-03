@@ -19,6 +19,7 @@ from datetime import UTC, date, datetime
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.settled import SETTLED
 
 from ahrefs_cases.collect.endpoints import METRICS_HISTORY
 from ahrefs_cases.collect.fixtures.provider import AhrefsFixture
@@ -67,6 +68,7 @@ def _choose(
         windows=PointWindows(point_months=window, baseline_months=baseline),
         max_history_months=depth,
         mode=mode,
+        today=SETTLED,
     )
 
 
