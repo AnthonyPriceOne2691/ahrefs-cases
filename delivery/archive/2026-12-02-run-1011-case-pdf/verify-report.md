@@ -87,12 +87,12 @@ Verifier: human:anthony
   трогает, отдельно не прогонялся.
 
 ## Verdict
-- [x] READY FOR HANDOFF — оракулы зелёные; ждёт подписи human:anthony (verifier) — примеров спеки (`human_ok_spec`)
-  и утверждений (ниже)
+- [x] READY FOR HANDOFF — оракулы зелёные; примеры спеки подписаны human:anthony 03.12.2026 13:02, текст на коммите
+  `77c0946` (`human_ok_spec`); утверждения ведут к ним (ниже)
 - [ ] NEED CONVERGE (new tasks)
 - [ ] BLOCKED
 
-asserts_reviewed_by: deferred reason=все утверждения ведут к примерам M157–M160, но примеры ещё не подписаны: подпись утверждений — вместе с подписью спеки, до слияния
+asserts_reviewed_by: n/a reason=все утверждения ведут к примерам M157–M160, а примеры подписаны владельцем 03.12.2026 13:02 (`human_ok_spec`)
 
 ## Assertion digest (ревью ожиданий, не кода)
 
@@ -146,7 +146,7 @@ M160	assert known_for(facts, {})["project_kind"] == _brief_row(YOUNG, "Вид п
 
 asserts_without_example: 0
 
-_Шаблон дайджеста говорит «подписал до кода», а примеры этой поставки ещё не подписаны: `asserts_reviewed_by` остаётся `deferred` (Verdict выше) до подписи владельца._
+_Шаблон дайджеста говорит «подписал до кода», а примеры этой поставки подписаны после кода — 03.12.2026 13:02, до слияния._
 
 ## Harness metrics (this shipment)
 
@@ -156,7 +156,7 @@ _Шаблон дайджеста говорит «подписал до кода
 |---|---|
 | files_touched / loc_diff | 13 code (+14 process docs) / +398/-17 (net +381) |
 | commits | 3 |
-| time_to_accepted_spec | spec drafted, not yet accepted |
+| time_to_accepted_spec | 18.7h — спека `c6ce942` 02.12.2026 18:18, подпись 03.12.2026 13:02 (после кода, до слияния); вручную: скрипт ищет подпись в истории `STATUS.md` |
 | rework_after_done | 0 (handoff not declared yet) |
 | harness_hardened | yes — tests/test_case_data_span.py (новый оракул) |
 | implement_retries | MANUAL — fills from session log |
