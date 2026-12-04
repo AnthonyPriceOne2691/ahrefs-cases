@@ -10,7 +10,7 @@
 - **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
-- **human_ok_spec:** deferred reason=примеры M180–M185 уходят владельцу на подпись до слияния, в чате сессии агента
+- **human_ok_spec:** yes at=2026-12-04T12:04 by=human:anthony reason=примеры M180–M185 подписаны в тексте коммита `aede927`, после кода и до слияния; слово владельца — в чате сессии агента
 - **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
