@@ -4,7 +4,8 @@
 записана в реестре конфликтов (№7) и легко теряется — **ревью черновика ТЗ не
 предусматривает**, поэтому человек, открывающий этот ZIP перед публикацией,
 и есть последний предохранитель. Значит, архив обязан помогать смотреть: внутри
-лежит список с группой и пометкой «можно публиковать».
+лежит список с группой, пометкой «можно публиковать» (NDA) и колонкой «решает
+PR-отдел» — где упомянуты Россия или Беларусь (Z73).
 
 Пустой архив не собирается. Пустой ZIP выглядит как поломка выгрузки, а «кейсов
 не набралось» — это ответ, и его надо сказать словами (тот же класс, что урок
@@ -26,7 +27,7 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from ahrefs_cases import config
 from ahrefs_cases.cases.model import CaseData
-from ahrefs_cases.cases.stoplist import ContentBlockedError
+from ahrefs_cases.cases.stoplist import pr_note
 from ahrefs_cases.collect.run_journal import failure_reason
 from ahrefs_cases.export.pdf_renderer import filename, render_pdf, unique_name
 
@@ -39,19 +40,13 @@ MANIFEST_NOTE = "внутренний список: домены всех про
 class EmptyArchiveError(RuntimeError):
     """Собирать нечего. Не ошибка выгрузки, а её отсутствие — и это разные вещи.
 
-    Несёт кейсы, не попавшие по контент-запрету и упавшие при рисовании: пачка
-    из одних таких — тоже пустая, и журнал прогона обязан назвать, кому и
-    почему отказано, а не только что архива нет.
+    Несёт кейсы, упавшие при сборке: пачка из одних таких — тоже пустая, и
+    журнал прогона обязан назвать, кому и почему отказано, а не только что
+    архива нет.
     """
 
-    def __init__(
-        self,
-        message: str,
-        skipped: Sequence[SkippedCase] = (),
-        failed: Sequence[SkippedCase] = (),
-    ) -> None:
+    def __init__(self, message: str, failed: Sequence[SkippedCase] = ()) -> None:
         super().__init__(message)
-        self.skipped = tuple(skipped)
         self.failed = tuple(failed)
 
 
@@ -83,6 +78,10 @@ class PackedCase:
 
     path: Path
     arcname: str
+    pr_note: str = ""
+    """Что упомянуто из России и Беларуси (`stoplist.pr_note`); пусто — PR-отделу
+    решать нечего. Едет с кейсом, а не ищется по домену: у двух кампаний сайта
+    домен один (урок L217)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,17 +95,15 @@ class SkippedCase:
 
 @dataclass(frozen=True, slots=True)
 class Packed:
-    """Готовый архив: где лежит, что внутри, кто не попал."""
+    """Готовый архив: где лежит, что внутри, кто упал."""
 
     path: Path
     packed: tuple[PackedCase, ...]
-    skipped: tuple[SkippedCase, ...]
     failed: tuple[SkippedCase, ...] = ()
-    """Упали при рисовании PDF (Z54): причина — исключение с первопричиной (`failure_reason`)."""
+    """Упали при сборке PDF (Z54): причина — исключение с первопричиной (`failure_reason`)."""
 
     def as_lines(self) -> list[str]:
         lines = [f"архив: {self.path}", f"кейсов внутри: {len(self.packed)}"]
-        lines.extend(f"  не попал {item.domain}: {item.reason}" for item in self.skipped)
         lines.extend(failed_lines(self.failed))
         return lines
 
@@ -124,26 +121,21 @@ def pack(
 ) -> Packed:
     """Собрать кейсы в один архив. Каждый проходит те же проверки, что поодиночке.
 
-    Архив ничего не обходит: стоп-лист и сверка чисел остаются на месте, и кейс,
-    который их не прошёл, в пачку не попадает — с названной причиной. Каждый
-    вход даёт ровно один исход, и в исходе — номер проекта этого входа.
+    Каждый вход даёт ровно один исход, и в исходе — номер проекта этого входа.
+    Пометка PR-отдела считается до рисунка и в том же `try`: упавшая проверка
+    упоминаний — исход кейса «упал», а не кейс без пометки в архиве (Z73).
     Упавший рисунок одного PDF — его исход, а не конец пачки (Z54).
     """
     target_dir = output_dir or config.export.output_dir
     target_dir.mkdir(parents=True, exist_ok=True)
 
     packed: list[PackedCase] = []
-    skipped: list[SkippedCase] = []
     failed: list[SkippedCase] = []
     used: set[str] = set()
     for wanted in cases:
         try:
+            note = pr_note(wanted.case)
             rendered = render_pdf(wanted.case, output_dir=target_dir)
-        except ContentBlockedError as exc:
-            skipped.append(
-                SkippedCase(project_id=wanted.project_id, domain=wanted.domain, reason=str(exc))
-            )
-            continue
         except Exception as exc:
             logger.exception(
                 "case_render_failed",
@@ -158,25 +150,28 @@ def pack(
                 case=wanted.case,
                 path=rendered.path,
                 arcname=unique_name(filename(wanted.case), used),
+                pr_note=note,
             )
         )
 
     if not packed:
         message = "кейсов для архива не набралось: собирать нечего"
-        raise EmptyArchiveError(message, skipped, failed)
+        raise EmptyArchiveError(message, failed)
 
     archive_path = target_dir / (name or _default_name())
     with ZipFile(archive_path, "w", compression=ZIP_DEFLATED) as bundle:
         for item in packed:
             bundle.write(item.path, arcname=item.arcname)
         bundle.writestr(MANIFEST_NAME, manifest(packed))
-    return Packed(
-        path=archive_path, packed=tuple(packed), skipped=tuple(skipped), failed=tuple(failed)
-    )
+    return Packed(path=archive_path, packed=tuple(packed), failed=tuple(failed))
 
 
 def manifest(packed: Sequence[PackedCase]) -> bytes:
     """Список внутри архива — для человека, который смотрит пачку перед выдачей.
+
+    «Можно публиковать» — про NDA, «решает PR-отдел» — про Россию и Беларусь:
+    две колонки, потому что у кейса NDA с гео `RU` одно значение спрятало бы
+    другое (Z73).
 
     `utf-8-sig`, точка с запятой: файл открывают в Excel, и без BOM кириллица
     там превращается в кракозябры — список, который не читается, не помогает
@@ -185,7 +180,7 @@ def manifest(packed: Sequence[PackedCase]) -> bytes:
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";", lineterminator="\r\n")
     writer.writerow([MANIFEST_NOTE])
-    writer.writerow(["домен", "группа", "файл", "можно публиковать"])
+    writer.writerow(["домен", "группа", "файл", "можно публиковать", "решает PR-отдел"])
     for item in packed:
         writer.writerow(
             [
@@ -193,6 +188,7 @@ def manifest(packed: Sequence[PackedCase]) -> bytes:
                 item.case.group.value,
                 item.arcname,
                 "нет" if item.case.anonymized else "да",
+                item.pr_note,
             ]
         )
     return buffer.getvalue().encode("utf-8-sig")

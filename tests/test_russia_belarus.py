@@ -102,7 +102,7 @@ def test_mention_in_the_text_is_marked_and_surfing_is_not(tmp_path: Path) -> Non
     """M188: ниша «доставка из Москвы» — «ниша: «москв»»; «сёрфинг и туризм» — пусто: «рф» только целым словом."""
     bundle = pack(
         [
-            ToPack(1, "moscow.example", _case("moscow.example", niche="доставка из Москвы")),
+            ToPack(1, "delivery.example", _case("delivery.example", niche="доставка из Москвы")),
             ToPack(2, "surf.example", _case("surf.example", niche="сёрфинг и туризм")),
         ],
         output_dir=tmp_path,
@@ -110,7 +110,7 @@ def test_mention_in_the_text_is_marked_and_surfing_is_not(tmp_path: Path) -> Non
 
     _, rows = _listed(bundle.path)
     assert len(bundle.packed) == 2
-    assert rows["moscow.example"][4] == "ниша: «москв»"
+    assert rows["delivery.example"][4] == "ниша: «москв»"
     assert rows["surf.example"][4] == ""
 
 
