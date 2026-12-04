@@ -325,6 +325,24 @@ describe('пачка', () => {
   });
 });
 
+describe('список пачки', () => {
+  it('M192: подпись пачки называет колонку «решает PR-отдел»', async () => {
+    server({
+      '/api/auth/me': me(['read']),
+      '/api/cases': { status: 200, body: [caseRow(1)] },
+      '/api/cases/pack': { status: 200, body: PACK },
+    });
+
+    show();
+
+    expect(
+      await screen.findByText(
+        /в колонке «решает PR-отдел» — кейсы, где упомянуты Россия или Беларусь/i,
+      ),
+    ).toBeInTheDocument();
+  });
+});
+
 describe('статусы кейсов', () => {
   it('E10: статус кейса показан по-русски', async () => {
     // «BUILT» посреди русского экрана — значение перечисления, а не состояние.

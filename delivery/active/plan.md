@@ -14,9 +14,13 @@
    собран: <файл>; публикацию решает PR-отдел — <пометка>». `render_case` печатает пометку под строкой файла.
    `CasePack.skipped`, `EXIT_CONTENT_BLOCKED` и ветки кода 4 уходят. Исход `case_blocked` остаётся в перечислении
    (`storage/_enums.py` не трогаем): им помечены прежние строки журнала, экран их подписывает как раньше.
-5. **Справка скрипта** (`scripts/run_collect.py`): из кодов возврата уходит 4.
-6. **Экран «Кейсы»** (`web/src/pages/cases/PackCard.tsx`): подпись к пачке называет колонку «решает PR-отдел».
-7. **Тесты.** `tests/test_russia_belarus.py` — M186–M191, M193; экран — M192 в `web/src/pages/__tests__/cases.test.tsx`.
+5. **Код 4 уходит и из консоли сбора**: неиспользуемые `_EXIT_CONTENT_BLOCKED` в `scripts/run_collect.py` и
+   `cli/collect_commands.py`, строка кода 4 в справке скрипта.
+6. **Экран.** «Кейсы» (`web/src/pages/cases/PackCard.tsx`): подпись к пачке называет колонку «решает PR-отдел».
+   Подсказка журнала прогонов без пачки (`web/src/pages/runs/NextStep.tsx`) перестаёт называть контент-запрет
+   причиной: у новых прогонов его нет.
+7. **Тесты.** `tests/test_russia_belarus.py` — M186–M189, M193; M190 — `tests/test_cases_journal.py`, M191 —
+   `tests/test_cases_pack.py` и `tests/test_cli_commands.py`; экран — M192 в `web/src/pages/__tests__/cases.test.tsx`.
    Прежние тесты запрета переписываются под новое правило: E4 и E6 (`tests/test_cases_pdf.py`), пачка с гео `RU`
    (`tests/test_cases_archive.py`), `pack` с кодом 4 (`tests/test_cases_pack.py`), судьба `case_blocked`
    (`tests/test_case_isolation.py`, `tests/test_cases_journal.py`), бриф (`tests/test_brief_sheet.py`). E5, E10 и M6 —
@@ -32,14 +36,15 @@
 | `src/ahrefs_cases/export/pdf_renderer.py` | `render_pdf` без проверки |
 | `src/ahrefs_cases/export/archive.py` | `PackedCase.pr_note`, колонка «решает PR-отдел», без `skipped` |
 | `src/ahrefs_cases/cli/case_commands.py` | причина в журнале, пометка в `render`, без кода 4 |
-| `scripts/run_collect.py` | коды возврата в справке |
+| `scripts/run_collect.py`, `src/ahrefs_cases/cli/collect_commands.py` | без кода 4: константа и строка справки |
 | `web/src/pages/cases/PackCard.tsx` | подпись пачки |
-| `tests/test_russia_belarus.py` | M186–M191, M193 |
+| `web/src/pages/runs/NextStep.tsx` | подсказка без пачки — без контент-запрета |
+| `tests/test_russia_belarus.py` | M186–M189, M193 |
 | `web/src/pages/__tests__/cases.test.tsx` | M192 |
 | `tests/test_cases_pdf.py`, `tests/test_cases_archive.py`, `tests/test_cases_pack.py`, `tests/test_case_isolation.py`, `tests/test_cases_journal.py`, `tests/test_brief_sheet.py` | прежние тесты запрета — под новое правило |
 | `docs/FINDINGS.md`, `knowledge/product/case-content.md`, `knowledge/product/overview.md`, `knowledge/log.md` | Z73, канон |
 
-Объём до кода (L15, L262): ≈ 15 файлов в счёте предохранителя, ≈ +300 / −150 строк — в пределах 25 и 800.
+Объём до кода (L15, L262): ≈ 17 файлов в счёте предохранителя, ≈ +300 / −150 строк — в пределах 25 и 800.
 
 ## Rejected alternatives
 

@@ -5,9 +5,9 @@
 - **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
 - **class:** M
 - **kind:** feature
-- **repro_test:** tests/test_russia_belarus.py (M186–M191, M193)
+- **repro_test:** tests/test_russia_belarus.py (M186–M189, M193; M190 — tests/test_cases_journal.py, M191 — tests/test_cases_pack.py и tests/test_cli_commands.py)
 - **diagnosis:** n/a reason=причина названа кодом: запрет ТЗ держит `cases/stoplist.py` — коды стран `FORBIDDEN_GEO`, основы слов и сокращения, — а `pdf_renderer.render_pdf` зовёт `ensure_publishable` до записи файла; решено: кейсы делаем, а публикацию решает PR-отдел
-- **phase:** plan
+- **phase:** implement
 - **builder:** agent:claude
 - **verifier:** human:anthony
 - **human_ok_spec:** deferred reason=примеры M186–M193 уходят владельцу на подпись до слияния, в чате сессии агента

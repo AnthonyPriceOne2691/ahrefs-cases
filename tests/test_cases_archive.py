@@ -1,9 +1,11 @@
 """Нейминг по ТЗ и выдача пачки ZIP-архивом.
 
 Примеры приёмки поставки `case-zip`: E1–E3 (имена), E4 (состав архива), E5
-(список внутри), E6 (контент-запрет), E8 (совпадающие имена), E9 (пересборка),
-E10 (пустая пачка). E7 (проекты без кейса) закрыт исходами сборки в поставке
-`case-structure`: в пачку приходят только собранные кейсы.
+(список внутри), E8 (совпадающие имена), E9 (пересборка), E10 (пустая пачка).
+E7 (проекты без кейса) закрыт исходами сборки в поставке `case-structure`: в
+пачку приходят только собранные кейсы. E6 (контент-запрет) снят изменением ТЗ
+(Z73): кейс гео RU ложится в пачку с пометкой PR-отдела — M187 в
+`test_russia_belarus.py`.
 """
 
 from __future__ import annotations
@@ -112,18 +114,6 @@ def test_archive_holds_cases_and_the_list(tmp_path: Path) -> None:
     assert MANIFEST_NAME in names
     assert "example.org;good;сайт в нише travel — Кейс.pdf;нет" in manifest
     assert "example.com;good;example.com — Кейс.pdf;да" in manifest
-
-
-def test_blocked_case_stays_out_and_says_why(tmp_path: Path) -> None:
-    """E6: запрещённый кейс не попадает в пачку, и молчания об этом нет."""
-    cases = [ToPack(1, "example.com", _case()), ToPack(2, "forbidden.example", _case(geo="RU"))]
-
-    bundle = pack(cases, output_dir=tmp_path)
-
-    assert [item.domain for item in bundle.skipped] == ["forbidden.example"]
-    assert "контент-запрет" in bundle.skipped[0].reason
-    with ZipFile(bundle.path) as archive:
-        assert len(archive.namelist()) == 2  # один кейс и список
 
 
 def test_identical_titles_do_not_collide(tmp_path: Path) -> None:

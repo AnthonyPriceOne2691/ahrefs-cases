@@ -1,8 +1,10 @@
-"""Одностраничный кейс: HTML-шаблон, PDF и контент-запрет.
+"""Одностраничный кейс: HTML-шаблон, PDF и проверка упоминаний.
 
 Примеры приёмки поставки `case-pdf`: E1 (файл PDF), E2 (сноска и атрибуция),
-E3 (анонимность), E4 (гео), E5 (текст), E6 (fail-closed), E7 (пустой объём
-работ), E8 (числа те же), E9 (детерминированность), E10 (одна страница).
+E3 (анонимность), E5 (текст), E7 (пустой объём работ), E8 (числа те же), E9
+(детерминированность), E10 (одна страница). E4 (гео) и E6 (fail-closed) сняты
+изменением ТЗ (Z73): кейсы по России и Беларуси собираются, публикацию решает
+PR-отдел — на их месте M186 и M193 в `test_russia_belarus.py`.
 
 Анонимность проверяется по **HTML и имени файла**, а не по байтам PDF: текст в
 PDF закодирован глифами встроенного шрифта, и поиск строки в нём всегда даёт
@@ -19,7 +21,7 @@ import pytest
 from tests.sheet_pages import sheet_pages
 
 from ahrefs_cases.cases.model import CaseData, Change, Period
-from ahrefs_cases.cases.stoplist import ContentBlockedError, check
+from ahrefs_cases.cases.stoplist import check
 from ahrefs_cases.classify.deltas import Delta
 from ahrefs_cases.export import pdf_renderer
 from ahrefs_cases.export.brief_sheet import brief_sections
@@ -131,37 +133,16 @@ def test_service_label_is_one_for_the_masthead_and_the_brief(service: str, label
     assert rows["Услуга (по которой пишем кейс)"] == label
 
 
-@pytest.mark.parametrize("geo", ["RU", "by", "DE,RU"])
-def test_forbidden_geo_blocks_the_artifact(geo: str, tmp_path: Path) -> None:
-    """E4: контент-запрет ТЗ ловится структурно, по коду страны."""
-    with pytest.raises(ContentBlockedError):
-        pdf_renderer.render_pdf(_case(geo=geo), output_dir=tmp_path)
-
-
-def test_forbidden_text_blocks_the_artifact_and_surfing_does_not() -> None:
-    """E5: запрет смотрит на текст кейса, а не только на код страны.
+def test_mention_check_reads_the_text_and_surfing_is_no_mention() -> None:
+    """E5: проверка упоминаний смотрит на текст кейса, а не только на код страны.
 
     Вторая половина примера не формальность: «сёрфинг» содержит «рф», и
-    подстрочный поиск аббревиатур блокировал бы кейсы за вид спорта.
+    подстрочный поиск аббревиатур помечал бы кейсы за вид спорта.
     """
     blocked = check(_case(niche="доставка из Москвы"))
     assert [hit.matched for hit in blocked] == ["москв"]
 
     assert check(_case(niche="сёрфинг и туризм", service="серфинг")) == ()
-
-
-def test_failed_check_leaves_no_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """E6: fail-closed — свойство порядка вызовов, а не обработчика ошибок."""
-
-    def explode(_case: CaseData) -> None:
-        message = "проверка не отработала"
-        raise RuntimeError(message)
-
-    monkeypatch.setattr(pdf_renderer, "ensure_publishable", explode)
-    with pytest.raises(RuntimeError):
-        pdf_renderer.render_pdf(_case(), output_dir=tmp_path)
-
-    assert list(tmp_path.iterdir()) == []
 
 
 def test_empty_work_volume_leaves_the_block_out() -> None:
