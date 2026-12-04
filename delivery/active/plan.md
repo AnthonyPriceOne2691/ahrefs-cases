@@ -23,8 +23,8 @@
    `tests/test_cases_pack.py` и `tests/test_cli_commands.py`; экран — M192 в `web/src/pages/__tests__/cases.test.tsx`.
    Прежние тесты запрета переписываются под новое правило: E4 и E6 (`tests/test_cases_pdf.py`), пачка с гео `RU`
    (`tests/test_cases_archive.py`), `pack` с кодом 4 (`tests/test_cases_pack.py`), судьба `case_blocked`
-   (`tests/test_case_isolation.py`, `tests/test_cases_journal.py`), бриф (`tests/test_brief_sheet.py`). E5, E10 и M6 —
-   сама проверка упоминаний — не меняются.
+   (`tests/test_case_isolation.py`, `tests/test_cases_journal.py`), бриф (`tests/test_brief_sheet.py`). Сама проверка
+   упоминаний — E5 (`case-pdf`), E10 и M7 (`case-narrative`), M58 (подписи скринов) — не меняется.
 8. **Реестр и канон.** Находка Z73 в `docs/FINDINGS.md`; концепты `case-content` (инвариант 7) и `overview` в
    `knowledge/product/`, журнал канона.
 
