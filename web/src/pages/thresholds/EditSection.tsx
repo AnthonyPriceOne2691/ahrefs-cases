@@ -25,11 +25,13 @@ import { missingRequired, payloadFrom, valuesFrom } from './form';
 function FormBlock({
   values,
   saving,
+  error,
   onChange,
   onSave,
 }: {
   values: FormValues;
   saving: boolean;
+  error: string | null;
   onChange: (patch: Partial<FormValues>) => void;
   onSave: (values: FormValues) => void;
 }) {
@@ -45,6 +47,9 @@ function FormBlock({
           <Text size="xs">{empty.join('; ')}</Text>
         </Alert>
       )}
+      {/* Отказ сохранения — над кнопкой, которую только что нажали: на странице под
+          затемнением окна его не видно, а внизу окна — за краем экрана (Z70). */}
+      <Failure text={error} />
       <Button
         loading={saving}
         disabled={values.version.trim() === '' || empty.length > 0}
@@ -94,6 +99,7 @@ function EditWindow({
   opened,
   values,
   saving,
+  error,
   onClose,
   onChange,
   onSave,
@@ -102,6 +108,7 @@ function EditWindow({
   opened: boolean;
   values: FormValues | null;
   saving: boolean;
+  error: string | null;
   onClose: () => void;
   onChange: (patch: Partial<FormValues>) => void;
   onSave: (values: FormValues) => void;
@@ -118,7 +125,13 @@ function EditWindow({
     >
       <Stack gap="md">
         {values && (
-          <FormBlock values={values} saving={saving} onChange={onChange} onSave={onSave} />
+          <FormBlock
+            values={values}
+            saving={saving}
+            error={error}
+            onChange={onChange}
+            onSave={onSave}
+          />
         )}
       </Stack>
     </Modal>
@@ -151,6 +164,9 @@ export function EditSection({ base, onChanged }: { base: RulesetRow; onChanged: 
       setRecalcReport(null);
     },
     onSuccess: ({ row, preview: report }) => {
+      // Окно закрывается: последствия и «Применить версию» — на странице, под ним
+      // их не видно (Z70). Тот же признак, что у крестика, — снятие запоминается (L182).
+      setEditing(false);
       setSaved(row.version);
       setActive(row.is_active);
       setPreview(report);
@@ -195,12 +211,13 @@ export function EditSection({ base, onChanged }: { base: RulesetRow; onChanged: 
         opened={editing}
         values={values}
         saving={save.isPending}
+        error={error}
         onClose={() => setEditing(false)}
         onChange={(patch) => setValues(values === null ? null : { ...values, ...patch })}
         onSave={(form) => save.mutate(form)}
       />
 
-      <Failure text={error} />
+      {!editing && <Failure text={error} />}
 
       {saved && (
         <ApplyPanel

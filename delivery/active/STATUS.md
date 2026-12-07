@@ -1,33 +1,31 @@
 # Active delivery status
 
-- **slug:** growth-from-zero
+- **slug:** thresholds-window
 - **stack:** delivery@2.00, cqg@2.55, okf@1.19
 - **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
-- **class:** M
-- **kind:** feature
-- **repro_test:** tests/test_growth_from_zero.py (M161–M165, M167)
-- **diagnosis:** n/a reason=причина названа кодом: от нулевой базы процента нет (`deltas.delta_of`), а условие главной метрики у групп — только процент и прирост (`rules._check_group`)
+- **class:** S
+- **kind:** bugfix
+- **repro_test:** web/src/pages/__tests__/thresholds-edit.test.tsx (M168, M169)
+- **diagnosis:** n/a reason=причина названа кодом: `EditSection` рисует `ApplyPanel` и `Failure` вне `EditWindow`, а успешное сохранение окно не закрывает (`save.onSuccess`)
 - **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
-- **human_ok_spec:** yes at=2026-12-03T13:02 by=human:anthony reason=примеры M161–M167 подписаны в тексте коммита `9437efb` — одной подписью владельца на все 23 примера разбора 10.11 (M147–M169), после кода и до слияния; слово владельца — вне репозитория
+- **human_ok_spec:** n/a reason=класс S (§2.2): mini-spec в tasks.md; примеры M168–M169 всё равно подписаны — at=2026-12-03T13:02 by=human:anthony, текст на коммите `dc19406`, одной подписью с примерами разбора 10.11; слово владельца — вне репозитория
 - **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
-- **artifact_oracle:** web/src/pages/__tests__/thresholds-edit.test.tsx reason=экран «Пороги» — условия группы словами и поле формы (M166); лист PDF и бриф кейса роста с нуля — на собранном HTML в tests/test_growth_from_zero.py (M167), PDF целиком и карточка — рендер на стенде
+- **artifact_oracle:** web/src/pages/__tests__/thresholds-edit.test.tsx reason=окно правки порогов: после сохранения окна нет, а отказ — в окне (M168, M169); видимость под затемнением jsdom не меряет — сохранение и отказ проходятся на стенде в Chrome
 - **ci-oracles:** tooling
-- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `growth-from-zero` поверх `run-1011-case-pdf` в том же дереве; основная копия остаётся на `main`
+- **worktree:** .claude/worktrees/run-1011-fixes reason=ветка `thresholds-window` поверх `growth-from-zero` в том же дереве; основная копия остаётся на `main`
 - **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
 - **blockers:** none
 - **new_dependency:** none
-- **runtime_paths:** none reason=Ahrefs не вызывается: правило считает по купленным рядам, сценарий `launch` — фикстурный провайдер
-- **irreversible_surfaces:** none reason=схема базы не меняется, миграций нет; поле порогов необязательное — прежние версии разбираются как были; откат кода возвращает прежнюю группу при следующем пересчёте
+- **runtime_paths:** none reason=только экран; API и Ahrefs не меняются
+- **irreversible_surfaces:** none reason=схема базы и данные не меняются; откат кода возвращает прежнее окно
 - **model_surface:** n/a reason=модель не вызывается
 - **rule_enforcers:** n/a reason=model_surface не объявлена
 - **canon_drift_waiver:** no
 - **baseline_growth_waiver:** no
 - **waivers:** none
-- **observability:** 1
-- **observe_signal:** на проде после выкатки, версии порогов с порогом роста с нуля и пересборки: проекты с нулём трафика в точке А — «хороший» или «средний» по порогу, в объяснении вердикта условие «рост с нуля» с фактом и порогом; у версии без порога — прежняя группа и пояснение у «роста в процентах»
-- **observe_until:** 2026-12-24
+- **observability:** 0 reason=видно сразу при правке порогов на проде; отдельного наблюдения не нужно
 - **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4
