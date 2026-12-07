@@ -69,6 +69,8 @@ def generate_series(
         if index in shape.holes:
             continue
         traffic = base_traffic * _traffic_factor(shape, index) * _noise(rng)
+        if index < shape.zero_months:
+            traffic = 0.0
         refdomains = base_refdomains * _refdomains_factor(shape, index) * _noise(rng)
         progress = _progress(shape, index)
         points.append(
