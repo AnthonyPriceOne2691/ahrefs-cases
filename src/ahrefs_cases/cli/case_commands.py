@@ -19,6 +19,7 @@ from typing import TextIO
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases.cases.builder import build_cases
+from ahrefs_cases.cases.format import growth, number
 from ahrefs_cases.cases.model import (
     SUBJECT_LABELS,
     CaseData,
@@ -121,8 +122,13 @@ def _case_lines(domain: str, case: CaseData) -> list[str]:
 
 
 def _change_line(change: Change) -> str:
-    growth = "с нуля" if change.pct is None else f"{change.pct:+.0f} %"
-    return f"{change.label:32} {change.before:>10.0f} → {change.after:>10.0f}  ({growth})"
+    """Строка кейса так, как её печатает лист: точки — `number`, рост — `growth` (Z74).
+
+    Своя печать здесь расходилась с кейсом: DR — процентом вместо пунктов, точки —
+    своим округлением («34534» против «34 535» на листе и карточке).
+    """
+    before, after = number(change.before), number(change.after)
+    return f"{change.label:32} {before:>10} → {after:>10}  ({growth(change)})"
 
 
 async def render_case(domain: str, source: MetricSource | None = None) -> int:

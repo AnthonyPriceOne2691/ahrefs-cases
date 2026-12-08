@@ -83,7 +83,7 @@ L242 (новых запросов экрана нет: поля — в том ж
   карточка — `Comparison` и `Hero` печатают их; `growth` фронта снят. Тест «рост от нулевой базы не превращается в
   проценты» перенесён из `card.test.tsx` в `card-comparison.test.tsx` (предел длины файла), утверждение то же.
 - [x] T4. Канон `knowledge/product/case-content.md` (инвариант 9а), находка Z74 в `docs/FINDINGS.md`.
-- [ ] T6. Консольный предпросмотр: `_change_line` печатает точки `number`, рост `growth` (M202); пример M76 — числа
+- [x] T6. Консольный предпросмотр: `_change_line` печатает точки `number`, рост `growth` (M202); пример M76 — числа
   предпросмотра как на листе («1 000», а не «1000»).
 - [ ] T5. Проверка: pytest с базой, vitest, tsc, eslint, prettier, ruff, mypy; стенд — карточка и PDF кейса с DR в
   Chrome; `delivery_check`.
