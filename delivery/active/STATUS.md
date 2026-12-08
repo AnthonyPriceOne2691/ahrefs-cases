@@ -29,5 +29,5 @@
 - **waivers:** none
 - **observability:** 1
 - **observe_signal:** на проде после выкатки и пересборки: строка DR в PDF кейса и в «кейсы.csv» — «+N пунктов», процента у DR нет; карточка показывает те же пункты, что PDF
-- **observe_until:** 2026-12-25
+- **observe_until:** 2026-12-24
 - **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4

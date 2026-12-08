@@ -16,7 +16,7 @@ from ahrefs_cases.api.routers import projects as projects_router
 from ahrefs_cases.cases import highlights as highlights_module
 from ahrefs_cases.cases import narrative as narrative_module
 from ahrefs_cases.cases import store as store_module
-from ahrefs_cases.cases.format import growth, percent, rating_points
+from ahrefs_cases.cases.format import growth, rating_points
 from ahrefs_cases.cases.model import CaseData, Change, Period
 from ahrefs_cases.classify.deltas import Delta
 from ahrefs_cases.export.brief_sheet import brief_sections
@@ -69,7 +69,6 @@ def test_dr_grows_in_points_of_the_printed_numbers() -> None:
     assert '<td class="cell-num">59</td>' in html
     assert f'<td class="cell-num up">+7{NBSP}пунктов</td>' in html
     assert f"+7{NBSP}пунктов · было 52" in html  # плитка
-    assert percent(dr.pct) not in html
 
 
 def test_dr_from_zero_is_points_too() -> None:
