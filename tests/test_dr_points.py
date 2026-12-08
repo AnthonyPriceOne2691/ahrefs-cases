@@ -5,7 +5,8 @@
 роста и падение), M197 (остальные метрики — процентом, как раньше), M198 (текст
 кейса и сверка его чисел), M199 (лист брифа и подсветка в базе — она же строка
 списка пачки), M200 (строки таблицы карточки печатает сервер — те же, что на листе), M201
-(без базы и без роста — «—»). Экран карточки — `web/src/pages/__tests__/card-comparison.test.tsx`.
+(без базы и без роста — «—»), M202 (консольный предпросмотр — та же строка, что на листе).
+Экран карточки — `web/src/pages/__tests__/card-comparison.test.tsx`.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from ahrefs_cases.cases import store as store_module
 from ahrefs_cases.cases.format import growth, rating_points
 from ahrefs_cases.cases.model import CaseData, Change, Period
 from ahrefs_cases.classify.deltas import Delta
+from ahrefs_cases.cli import case_commands
 from ahrefs_cases.export.brief_sheet import brief_sections
 from ahrefs_cases.export.html_renderer import render_html
 from ahrefs_cases.storage._enums import Group
@@ -164,3 +166,13 @@ def test_no_base_and_no_growth_is_a_dash_not_from_zero() -> None:
     assert growth(flat) == "—"
     assert growth(_change("kw_top3", 0.0, 3.0)) == "с нуля"
     assert '<td class="cell-num down">—</td>' in render_html(_case(flat))
+
+
+def test_console_preview_prints_the_case_line() -> None:
+    """M202: предпросмотр `cases` печатает точки и рост так же, как лист: DR пунктами, точки без своего округления."""
+    rating = case_commands._change_line(_change("dr", 40.4, 48.6))
+    traffic = case_commands._change_line(_change("org_traffic", 34534.5, 83464.0))
+
+    assert rating.startswith("Domain Rating ")
+    assert rating.endswith(f" 40 →         49  (+9{NBSP}пунктов)")
+    assert traffic.endswith(f" 34{NBSP}535 →     83{NBSP}464  (+142{NBSP}%)")

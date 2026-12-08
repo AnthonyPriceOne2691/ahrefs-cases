@@ -247,7 +247,7 @@ async def test_case_commands_show_render_and_pack(
     assert await case_commands.show_cases(DOMAIN, None, MetricSource.FIXTURE) == 0
     shown = capsys.readouterr().out
     assert f"{DOMAIN} — good, " in shown
-    assert "1000 →       2000" in shown
+    assert "1\u00a0000 →      2\u00a0000" in shown
     assert await case_commands.render_case(DOMAIN, MetricSource.FIXTURE) == 0
     rendered = capsys.readouterr().out
     assert f"{DOMAIN} → {out_dir}" in rendered
