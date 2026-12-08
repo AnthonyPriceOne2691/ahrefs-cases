@@ -5,6 +5,8 @@
 (оповещение называет пачку и число кейсов), Y8 (нет пачки — нет «готово»), Y9
 (пачка с кейсом удалённого проекта готовой не называется). Y4 — в
 `test_cases_builder.py`, Y5 — в `test_collect_run.py`, Y6 — на экране.
+Поставки `russia-belarus` (Z73): M190 — проект гео BY собран, причина несёт
+пометку PR-отдела; прежде у него была судьба `case_blocked`.
 
 Сборка идёт кнопкой — `POST /api/runs/cases`, очередь `inline`, — а прогон
 проверяется после задачи, а не по коду ответа (урок L85). Приложение ходит
@@ -45,9 +47,9 @@ GOOD = "journal-good.example"
 POOR = "journal-poor.example"
 THIN = "journal-thin.example"
 LIVE = "journal-live.example"
-BLOCKED = "journal-blocked.example"
+BELARUS = "journal-belarus.example"
 NEW = "journal-new.example"
-DOMAINS = (GOOD, POOR, THIN, LIVE, BLOCKED, NEW)
+DOMAINS = (GOOD, POOR, THIN, LIVE, BELARUS, NEW)
 
 Write = Callable[[Callable[..., object]], None]
 
@@ -182,7 +184,7 @@ def seeded(migrated_db: None, writer: Write) -> Iterator[None]:
         await _project(session, ruleset_id, POOR, Group.POOR)
         await _project(session, ruleset_id, THIN, Group.INSUFFICIENT_DATA)
         await _project(session, ruleset_id, LIVE, Group.GOOD, verdict_source=MetricSource.LIVE)
-        await _project(session, ruleset_id, BLOCKED, Group.MEDIUM, geo="BY")
+        await _project(session, ruleset_id, BELARUS, Group.MEDIUM, geo="BY")
         await _project(session, ruleset_id, NEW, None)
 
     writer(_seed)
@@ -234,15 +236,16 @@ def test_cases_run_counts_and_names_every_project(client: TestClient, writer: Wr
     card = _build_cases(client, _headers(client))
 
     assert card["status"] == "done"
-    assert card["projects_ok"] == 1, "собран один кейс — journal-good.example"
+    # M190 — кейс гео BY собран: в пачке два кейса, `case_blocked` нет ни у кого
+    assert card["projects_ok"] == 2, "собраны journal-good.example и journal-belarus.example"
     assert card["projects_total"] == _projects_in_base(writer)
-    assert card["projects_skipped"] == card["projects_total"] - 1
+    assert card["projects_skipped"] == card["projects_total"] - 2
     assert {domain: fate["outcome"] for domain, fate in _mine(card).items()} == {
         GOOD: "ok",
         POOR: "case_not_eligible",
         THIN: "case_insufficient_data",
         LIVE: "case_verdict_mismatch",
-        BLOCKED: "case_blocked",
+        BELARUS: "ok",
         NEW: "case_no_verdict",
     }
 
@@ -257,7 +260,10 @@ def test_fates_say_why_in_words(client: TestClient) -> None:
     assert reasons[GOOD] == f"кейс собран: {GOOD} — Кейс v1.pdf"
     assert "«плохой»" in reasons[POOR] and "хорошим и средним" in reasons[POOR]
     assert "«данных не хватает»" in reasons[THIN] and "карточке проекта" in reasons[THIN]
-    assert "контент-запрет: гео: «BY»" in reasons[BLOCKED]
+    # M190 — причина собранного кейса гео BY называет файл и пометку PR-отдела
+    assert reasons[BELARUS].startswith(
+        f"кейс собран: {BELARUS} — Кейс v1.pdf; публикацию решает PR-отдел — гео: «BY»"
+    )
     assert f"«{RULESET}»" in reasons[NEW]
 
 
@@ -293,7 +299,8 @@ def test_alert_names_the_pack_and_its_size(client: TestClient, tmp_path: Path) -
         {
             "kind": "cases_ready",
             "severity": "good",
-            "message": f"готова пачка кейсов «{pack.name}»: кейсов внутри — 1 "
+            # M190 — кейс гео BY лёг в пачку: кейсов два
+            "message": f"готова пачка кейсов «{pack.name}»: кейсов внутри — 2 "
             "— проверьте перед публикацией",
         }
     ]

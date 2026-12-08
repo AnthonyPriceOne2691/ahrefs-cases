@@ -60,7 +60,6 @@ from ahrefs_cases.storage.session import get_sessionmaker
 _SOURCE_ERRORS = (SourceNotFoundError, UnknownSourceError, SheetLinkError, SheetAccessError)
 _EXIT_BAD_SOURCE = 2
 _EXIT_RUN_FAILED = 3
-_EXIT_CONTENT_BLOCKED = 4
 _EXIT_BUSY = 5
 _EXIT_INTERRUPTED = 130
 

@@ -1,8 +1,9 @@
 """HTML кейса → PDF на диске.
 
 Печать — последний шаг, и единственный, после которого ошибка становится
-видимой клиенту. Поэтому порядок здесь важнее кода: **сначала стоп-лист, потом
-файл**. Проверка, стоящая после записи, защищает уже выданный артефакт.
+видимой клиенту. Упоминания России и Беларуси печать не останавливают (Z73):
+кейс рисуется тем же шаблоном, а что публиковать, решает PR-отдел по пометке в
+списке пачки (`export.archive`) — в самом файле пометки нет.
 
 Сеть при рендере запрещена не обещанием, а загрузчиком ресурсов: любой внешний
 адрес в шаблоне обрывает сборку. Сервер агентства может стоять без выхода
@@ -23,7 +24,6 @@ from weasyprint.urls import FatalURLFetchingError, URLFetcherResponse
 
 from ahrefs_cases import config
 from ahrefs_cases.cases.model import CaseData
-from ahrefs_cases.cases.stoplist import ensure_publishable
 from ahrefs_cases.export.html_renderer import render_html
 from ahrefs_cases.storage.screenshots import STORED, ScreenshotRejectedError, ensure_intact
 
@@ -98,8 +98,7 @@ def render_pdf(
     output_dir: Path | None = None,
     templates_dir: Path | None = None,
 ) -> RenderedCase:
-    """Собрать PDF кейса. Стоп-лист — до записи файла, а не после."""
-    ensure_publishable(case)
+    """Собрать PDF кейса тем же шаблоном у всех: пометка PR-отдела живёт вне файла."""
     html = render_html(case, templates_dir=templates_dir)
     try:
         document = HTML(string=html, url_fetcher=_DenyNetwork()).render()

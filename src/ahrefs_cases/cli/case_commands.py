@@ -26,7 +26,7 @@ from ahrefs_cases.cases.model import (
     CaseReport,
     Change,
 )
-from ahrefs_cases.cases.stoplist import ContentBlockedError
+from ahrefs_cases.cases.stoplist import pr_note
 from ahrefs_cases.cases.store import next_version, store_artifact, store_case
 from ahrefs_cases.classify.rulesets import seed_thresholds
 from ahrefs_cases.classify.thresholds import ThresholdsError
@@ -35,6 +35,7 @@ from ahrefs_cases.collect.run_journal import failure_reason
 from ahrefs_cases.export.archive import (
     EmptyArchiveError,
     Packed,
+    PackedCase,
     SkippedCase,
     ToPack,
     failed_lines,
@@ -48,10 +49,12 @@ logger = logging.getLogger(__name__)
 
 EXIT_BAD_SOURCE = 2
 EXIT_CASE_FAILED = 3
-EXIT_CONTENT_BLOCKED = 4
-"""Коды возврата команд кейсов. У контент-запрета свой, потому что действие по
-нему другое: править входной файл, а не искать поломку в логах. Упавшая сборка
-кейса — тот же 3, что упавший прогон: смотреть журнал и логи (Z54)."""
+"""Коды возврата команд кейсов. Упавшая сборка кейса — тот же 3, что упавший
+прогон: смотреть журнал и логи (Z54). Своего кода у России и Беларуси нет (Z73):
+такой кейс собирается, а пометка PR-отдела действия от оператора не требует."""
+
+PR_DECIDES = "публикацию решает PR-отдел"
+"""Начало пометки в журнале прогона и в выводе `render` — одно на оба выхода."""
 
 
 async def show_cases(
@@ -125,10 +128,8 @@ def _change_line(change: Change) -> str:
 async def render_case(domain: str, source: MetricSource | None = None) -> int:
     """Собрать кейс одного проекта и положить PDF на диск.
 
-    Отдельный код возврата у контент-запрета (4), потому что действие по нему
-    другое: не «смотреть логи», а править входной файл или не публиковать этот
-    проект вовсе. Слить его с «прогон упал» значило бы отправить человека искать
-    поломку там, где сработало правило.
+    Где упомянуты Россия или Беларусь, под строкой файла — пометка PR-отдела:
+    кейс собран, а публиковать ли его, решает PR-отдел (Z73).
     """
     async with get_sessionmaker()() as session:
         await seed_thresholds(session)
@@ -156,12 +157,11 @@ async def render_case(domain: str, source: MetricSource | None = None) -> int:
             # `store_case` ниже спросит то же число в той же транзакции.
             case = replace(attempt.case, version=await next_version(session, attempt.project_id))
             try:
+                note = pr_note(case)
                 rendered = render_pdf(case)
-            except ContentBlockedError as exc:
-                print(f"{attempt.domain}: {exc}", file=sys.stderr)
-                return EXIT_CONTENT_BLOCKED
             except Exception as exc:
-                # Упавший рисунок одной кампании не отменяет вторую (Z54).
+                # Упавшие рисунок или проверка упоминаний одной кампании не
+                # отменяют вторую (Z54).
                 logger.exception(
                     "case_render_failed",
                     extra={"project_id": attempt.project_id, "domain": attempt.domain},
@@ -182,6 +182,8 @@ async def render_case(domain: str, source: MetricSource | None = None) -> int:
                 f"{attempt.domain} → {rendered.path} ({rendered.pages} стр.), "
                 f"версия кейса {case_row.version}, sha256 {artifact.checksum[:12]}"
             )
+            if note:
+                print(f"{PR_DECIDES} — {note}")
         await session.commit()
     return EXIT_CASE_FAILED if crashed else 0
 
@@ -189,9 +191,9 @@ async def render_case(domain: str, source: MetricSource | None = None) -> int:
 async def pack_cases(source: MetricSource | None = None) -> int:
     """Собрать кейсы всех «хороших» и «средних» в один архив.
 
-    Отчёт печатает все исходы сборки и отдельно — кто не попал в архив по
-    контент-запрету: «пропущено N» оставило бы человека без следующего шага
-    (уроки L32 и L34).
+    Отчёт печатает все исходы сборки и отдельно — кто упал при сборке:
+    «пропущено N» оставило бы человека без следующего шага (уроки L32 и L34).
+    Пометка PR-отдела — в списке пачки «кейсы.csv» (Z73).
     """
     async with get_sessionmaker()() as session:
         await seed_thresholds(session)
@@ -204,9 +206,7 @@ async def pack_cases(source: MetricSource | None = None) -> int:
         print("\n".join([result.empty, *failed_lines(result.failed)]), file=sys.stderr)
         return EXIT_CASE_FAILED if result.crashed else EXIT_BAD_SOURCE
     print("\n".join(result.bundle.as_lines()))
-    if result.crashed:
-        return EXIT_CASE_FAILED
-    return EXIT_CONTENT_BLOCKED if result.skipped else 0
+    return EXIT_CASE_FAILED if result.crashed else 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,11 +223,8 @@ class CasePack:
     bundle: Packed | None
     """`None` — архива нет: собирать было нечего."""
 
-    skipped: tuple[SkippedCase, ...]
-    """Не попали в архив по контент-запрету — и когда он собран, и когда нет."""
-
     failed: tuple[SkippedCase, ...] = ()
-    """Упали при рисовании PDF (Z54) — и когда архив собран, и когда нет."""
+    """Упали при сборке PDF (Z54) — и когда архив собран, и когда нет."""
 
     empty: str = ""
     """Почему архива нет; пусто — архив есть."""
@@ -261,10 +258,8 @@ async def pack_built(
     try:
         bundle = await _pack_and_store(session, report, output_dir=output_dir, name=name)
     except EmptyArchiveError as exc:
-        return CasePack(
-            report=report, bundle=None, skipped=exc.skipped, failed=exc.failed, empty=str(exc)
-        )
-    return CasePack(report=report, bundle=bundle, skipped=bundle.skipped, failed=bundle.failed)
+        return CasePack(report=report, bundle=None, failed=exc.failed, empty=str(exc))
+    return CasePack(report=report, bundle=bundle, failed=bundle.failed)
 
 
 @dataclass(frozen=True, slots=True)
@@ -295,20 +290,20 @@ _QUIET_FATES: Mapping[CaseOutcome, tuple[RunItemOutcome, str]] = MappingProxyTyp
 def case_fates(result: CasePack) -> list[CaseFate]:
     """Судьба каждого рассмотренного проекта — исход и причина словами.
 
-    Собранный кейс — `ok` с именем файла в пачке, собранный и не отданный —
-    `case_blocked` с причиной запрета, упавший при рисовании — `failed` с
+    Собранный кейс — `ok` с именем файла в пачке и пометкой PR-отдела, если
+    упомянуты Россия или Беларусь (Z73), упавший при сборке PDF — `failed` с
     причиной: все ищутся по номеру проекта, домен у двух кампаний одного сайта
     один (Z39). У «вердикт не про эти данные» — объяснение и совет сборки
-    (`builder._mismatch`), у упавшей сборки — исключение и его текст.
+    (`builder._mismatch`), у упавшей сборки — исключение и его текст. Исход
+    `case_blocked` остался строкам журнала до Z73 — новых не бывает.
 
     Упавший кейс пишется общим `failed` («упал»), а не своим `case_…`: прогон с
     ним закрывается `partial`, как с упавшим запросом, и экран зовёт смотреть
     журнал (Z54). Память о пустом домене его не путает: у пустого домена нет
     вердикта «хороший» или «средний», и до сборки он не доходит.
     """
-    packed = {one.project_id: one.arcname for one in result.bundle.packed} if result.bundle else {}
-    refused = {one.project_id: (RunItemOutcome.CASE_BLOCKED, one.reason) for one in result.skipped}
-    refused |= {
+    packed = {one.project_id: one for one in result.bundle.packed} if result.bundle else {}
+    refused = {
         one.project_id: (RunItemOutcome.FAILED, f"не собран: {one.reason}") for one in result.failed
     }
     version = result.report.ruleset_version
@@ -319,9 +314,7 @@ def case_fates(result: CasePack) -> list[CaseFate]:
             continue
         if attempt.outcome is CaseOutcome.BUILT:
             outcome, reason = (
-                (RunItemOutcome.OK, f"кейс собран: {packed[pid]}")
-                if pid in packed
-                else refused[pid]
+                (RunItemOutcome.OK, _built_reason(packed[pid])) if pid in packed else refused[pid]
             )
         elif attempt.outcome is CaseOutcome.NO_VERDICT:
             outcome = RunItemOutcome.CASE_NO_VERDICT
@@ -338,6 +331,13 @@ def case_fates(result: CasePack) -> list[CaseFate]:
     return fates
 
 
+def _built_reason(one: PackedCase) -> str:
+    """«кейс собран: <файл>» — и пометка PR-отдела, та же, что в списке пачки (урок L258)."""
+    if not one.pr_note:
+        return f"кейс собран: {one.arcname}"
+    return f"кейс собран: {one.arcname}; {PR_DECIDES} — {one.pr_note}"
+
+
 async def _pack_and_store(
     session: AsyncSession,
     report: CaseReport,
@@ -351,8 +351,8 @@ async def _pack_and_store(
     словарь номеров сборки, отказы запрета и поиск файла по домену отдавали
     обеим строкам `cases` числа и файл одной кампании: у `client-22.example` так
     было во всех сборках (Z39, класс урока L150). Строка пишется тем кейсом,
-    что лёг в файл; проект, не попавший в архив (контент-запрет), строку не
-    получает — причина уже в `Packed.skipped`.
+    что лёг в файл; проект, упавший при сборке PDF, строку не получает —
+    причина уже в `Packed.failed`.
     """
     verdicts: dict[int, int] = {}
     wanted: list[ToPack] = []

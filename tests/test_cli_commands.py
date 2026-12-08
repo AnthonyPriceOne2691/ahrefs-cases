@@ -1,4 +1,5 @@
-"""Команды консоли исполнением в процессе (Z22). Примеры приёмки: M71–M77.
+"""Команды консоли исполнением в процессе (Z22). Примеры приёмки: M71–M77;
+M191 (`render` проекта гео RU печатает пометку PR-отдела) — поставки `russia-belarus`.
 
 Покрытие трёх файлов CLI стояло ниже цели 70 %: тесты `test_cli_exit_codes` гоняют
 скрипт подпроцессом и трогают только ранний выход по нечитаемому источнику. Здесь —
@@ -9,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import importlib.util
 import sys
 from collections.abc import AsyncIterator
@@ -76,7 +78,9 @@ def _row(domain: str, start: str = "2025-01-01") -> str:
     return f"{domain},{start},2025-12-31,fintech,US,seo,10,Acme,i.petrov,yes,subdomains,"
 
 
-async def _campaign(start: date, *, group: Group | None, traffic: tuple[float, float]) -> int:
+async def _campaign(
+    start: date, *, group: Group | None, traffic: tuple[float, float], geo: str = "US"
+) -> int:
     """Кампания сайта теста: проект, ряд трафика по своей версии порогов и вердикт.
 
     Ряд постоянен в каждой половине года — точки вердикта воспроизводятся по нему при
@@ -90,7 +94,7 @@ async def _campaign(start: date, *, group: Group | None, traffic: tuple[float, f
             period_start=start,
             period_end=date(start.year, 12, 1),
             niche="fintech",
-            geo="US",
+            geo=geo,
             service_type="seo",
             client="Acme",
             owner="i.petrov",
@@ -252,6 +256,21 @@ async def test_case_commands_show_render_and_pack(
     packed = capsys.readouterr().out
     assert str(out_dir) in packed
     assert ".zip" in packed
+
+
+@pytest.mark.usefixtures("world")
+async def test_render_names_the_pr_mark_under_the_file(
+    out_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """M191: `render` проекта гео `RU` — код 0, PDF на диске, под строкой файла — пометка PR-отдела."""
+    await _campaign(date(2025, 1, 1), group=Group.GOOD, traffic=(1000.0, 2000.0), geo="RU")
+
+    assert await case_commands.render_case(DOMAIN, MetricSource.FIXTURE) == 0
+    lines = capsys.readouterr().out.splitlines()
+    filed = [no for no, line in enumerate(lines) if line.startswith(f"{DOMAIN} → {out_dir}")]
+    assert len(filed) == 1
+    assert lines[filed[0] + 1].startswith("публикацию решает PR-отдел — гео: «RU»")
+    assert len(await asyncio.to_thread(lambda: list(out_dir.glob("*.pdf")))) == 1
 
 
 @pytest.mark.usefixtures("world", "out_dir")

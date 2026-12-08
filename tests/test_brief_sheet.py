@@ -1,9 +1,11 @@
-"""Лист брифа: пункты шаблона, ссылки на отчёты Ahrefs и запрет стран по брифу.
+"""Лист брифа: пункты шаблона, ссылки на отчёты Ahrefs и проверка упоминаний по брифу.
 
 Примеры приёмки поставки `brief-pdf`: M33 (каждый пункт брифа на листе, порядок
 шаблона, что сервис знает сам), M35 (ссылки на отчёты: домен, режим, страна,
-период), M37 (запрет RU/BY читает клиента и бриф). Поставки `brief-autofill`:
-M129–M134 (подстановка у пустых пунктов с источником в скобках).
+период), M37 (проверка упоминаний RU/BY читает клиента и бриф). Поставки
+`brief-autofill`: M129–M134 (подстановка у пустых пунктов с источником в скобках).
+Вторая половина M37 (файла при срабатывании нет) снята изменением ТЗ (Z73): кейс
+рисуется, находка — пометка PR-отдела (M186, M187 поставки `russia-belarus`).
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from weasyprint import CSS, HTML
 from weasyprint.formatting_structure import boxes
 
 from ahrefs_cases.cases.model import CaseData, Change, Period
-from ahrefs_cases.cases.stoplist import ContentBlockedError, check
+from ahrefs_cases.cases.stoplist import check, pr_note
 from ahrefs_cases.classify.deltas import Delta
 from ahrefs_cases.export import pdf_renderer
 from ahrefs_cases.export.ahrefs_links import report_links
@@ -202,19 +204,19 @@ def test_worldwide_links_ask_for_all_countries() -> None:
 
 
 @pytest.mark.parametrize(
-    "overrides",
+    ("overrides", "note"),
     [
-        {"brief": {"difficulties": "просели позиции в Яндексе"}},
-        {"client": "ООО «Москва-Туры»"},
+        ({"brief": {"difficulties": "просели позиции в Яндексе"}}, "бриф: difficulties: «яндекс»"),
+        ({"client": "ООО «Москва-Туры»"}, "клиент: «москв»"),
     ],
 )
-def test_stoplist_reads_the_brief_and_the_client(
-    overrides: dict[str, object], tmp_path: Path
+def test_mention_check_reads_the_brief_and_the_client(
+    overrides: dict[str, object], note: str, tmp_path: Path
 ) -> None:
-    """M37: что печатается — проверяется: бриф и клиент тоже, и файла при срабатывании нет."""
+    """M37: что печатается — проверяется: бриф и клиент тоже; находка идёт PR-отделу пометкой."""
     case = _case(**overrides)
 
     assert check(case)
-    with pytest.raises(ContentBlockedError):
-        pdf_renderer.render_pdf(case, output_dir=tmp_path)
-    assert not list(tmp_path.iterdir())
+    assert pr_note(case) == note
+    # M186 — находка в брифе или у клиента PDF не отменяет
+    assert pdf_renderer.render_pdf(case, output_dir=tmp_path).path.is_file()

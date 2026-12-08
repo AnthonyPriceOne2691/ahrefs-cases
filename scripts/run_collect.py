@@ -51,7 +51,6 @@ from ahrefs_cases.storage.session import dispose_engine
 _SOURCE_ERRORS = (SourceNotFoundError, UnknownSourceError, SheetLinkError, SheetAccessError)
 _EXIT_BAD_SOURCE = 2
 _EXIT_RUN_FAILED = 3
-_EXIT_CONTENT_BLOCKED = 4
 _EXIT_INTERRUPTED = 130
 
 
@@ -61,7 +60,6 @@ async def _main(args: argparse.Namespace) -> int:
     Коды различают причины, потому что по ним принимают разные решения:
     2 — список не прочитан (чинит человек, правя путь или доступ),
     3 — прогон упал или не собрался кейс (смотреть журнал прогона и логи),
-    4 — кейс заблокирован контент-запретом (править входной файл, не логи),
     5 — идёт другой прогон (дождаться его: второй не покупает те же ряды),
     130 — прервано с клавиатуры (не ошибка вовсе).
     """

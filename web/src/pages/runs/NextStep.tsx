@@ -74,7 +74,7 @@ function cycleHint(run: RunRow, title: string): NextHint | null {
   if (!FINISHED.has(run.status)) return null;
   if (run.pack) return { text: `${title} — ${runWord(run.status)}. ${packed(run)}`, toCases: true };
   return {
-    text: `${title} — ${runWord(run.status)}. Кейсов в архиве нет — почему, сказано по каждому проекту в раскрытии строки: группа, контент-запрет или нехватка данных.`,
+    text: `${title} — ${runWord(run.status)}. Кейсов в архиве нет — почему, сказано по каждому проекту в раскрытии строки: группа, нехватка данных или упавшая сборка.`,
     toCases: false,
   };
 }

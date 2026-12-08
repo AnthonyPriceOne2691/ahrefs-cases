@@ -2,8 +2,10 @@
 
 Примеры приёмки поставки `two-campaigns-two-cases` (Z39): W1 (два файла в
 архиве), W2 (у каждой кампании свои числа и свой файл), W3 (номер сборки —
-своей кампании), W4 («(2)» — у поздней кампании), W5 (контент-запрет одной
-кампании не отнимает кейс у другой). W6 — исполнение на копии дев-базы.
+своей кампании), W4 («(2)» — у поздней кампании). W5 (контент-запрет одной
+кампании не отнимает кейс у другой) снят изменением ТЗ (Z73): запрета нет, на
+его месте M191 поставки `russia-belarus` — кампания гео BY собирается с
+пометкой PR-отдела. W6 — исполнение на копии дев-базы.
 
 Проверяется `pack_cases` — его зовут и команда `pack`, и задача очереди за
 кнопкой «Собрать кейсы». Он ходит своими соединениями, поэтому тест пишет свои
@@ -28,7 +30,7 @@ from sqlalchemy import select
 from tests.owned_rows import delete_owned, isolated_ruleset
 from tests.settled import SETTLED
 
-from ahrefs_cases.cli.case_commands import EXIT_CONTENT_BLOCKED, pack_cases
+from ahrefs_cases.cli.case_commands import pack_cases
 from ahrefs_cases.storage._enums import CaseStatus, Group, Metric, MetricSource
 from ahrefs_cases.storage.models.case import Case, CaseArtifact
 from ahrefs_cases.storage.models.metric_point import MetricPoint
@@ -337,18 +339,23 @@ def test_earlier_campaign_gets_the_plain_name(own_rows: None, writer: Write, out
         assert stored[2026].filename == f"{DOMAIN} — Кейс v{build} (2).pdf"
 
 
-def test_blocked_campaign_does_not_take_the_other_away(
-    own_rows: None, writer: Write, out_dir: Path, capsys: pytest.CaptureFixture[str]
+def test_belarus_campaign_is_packed_with_the_pr_mark(
+    own_rows: None, writer: Write, out_dir: Path
 ) -> None:
-    """W5: запрет одной кампании не снимает с пачки другую и не даёт ей чужой файл."""
+    """M191: `pack` с кампанией гео `BY` — код 0, кейс в архиве, пометка PR-отдела в списке пачки.
+
+    Пометка едет в своей строке списка, а не ищется по домену: у двух кампаний
+    сайта домен один.
+    """
     _seed(writer, FIRST, Campaign(2026, 3000.0, 3600.0, Group.MEDIUM, geo="BY"))
 
-    assert _pack() == EXIT_CONTENT_BLOCKED
+    assert _pack() == 0
 
     pdfs, rows = _archive(out_dir)
-    assert list(pdfs) == [f"{DOMAIN} — Кейс v1.pdf"]
-    assert [(row[1], row[2]) for row in rows] == [("good", f"{DOMAIN} — Кейс v1.pdf")]
+    assert sorted(pdfs) == [f"{DOMAIN} — Кейс v1 (2).pdf", f"{DOMAIN} — Кейс v1.pdf"]
+    marks = {row[2]: row[4] for row in rows}
+    assert marks[f"{DOMAIN} — Кейс v1.pdf"] == ""
+    assert marks[f"{DOMAIN} — Кейс v1 (2).pdf"].startswith("гео: «BY»")
     stored = _stored(writer)
-    assert sorted(stored) == [2025], "запрещённая кампания строки кейса не получает"
-    assert pdfs[stored[2025].filename] == stored[2025].checksum
-    assert f"не попал {DOMAIN}: контент-запрет: гео: «BY»" in capsys.readouterr().out
+    assert sorted(stored) == [2025, 2026]
+    assert pdfs[stored[2026].filename] == stored[2026].checksum

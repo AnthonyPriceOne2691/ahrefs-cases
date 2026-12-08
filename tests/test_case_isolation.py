@@ -1,9 +1,11 @@
 """Сбой сборки одного кейса не роняет пачку (Z54).
 
 Примеры приёмки поставки `case-build-isolated`: M91 (точка вердикта не той формы у
-одного из трёх), M92 (упал рисунок PDF одного; контент-запрет — по-прежнему
-`case_blocked`), M93 (упали все — архива нет, судьбы есть), M94 (сбой базы роняет
-сборку, как прежде), M95 (консоль: строка «не собран …» и код 3).
+одного из трёх), M92 (упал рисунок PDF одного), M93 (упали все — архива нет, судьбы
+есть), M94 (сбой базы роняет сборку, как прежде), M95 (консоль: строка «не собран …» и
+код 3). Вторая половина M92 (контент-запрет — по-прежнему `case_blocked`) снята
+изменением ТЗ (Z73): проект гео BY собирается с пометкой PR-отдела — M190 поставки
+`russia-belarus`.
 
 M91–M93 — кнопкой «Собрать кейсы» (`POST /api/runs/cases`, очередь `inline`): прогон
 читается после задачи, а не по коду ответа, и строки пишутся коммитом — приложение
@@ -54,8 +56,8 @@ RULESET = "тест-изоляция-кейсов"
 FIRST = "iso-first.example"
 SECOND = "iso-second.example"
 BROKEN = "iso-broken.example"
-BLOCKED = "iso-blocked.example"
-DOMAINS = (FIRST, SECOND, BROKEN, BLOCKED)
+BELARUS = "iso-belarus.example"
+DOMAINS = (FIRST, SECOND, BROKEN, BELARUS)
 BROKEN_POINT = (
     "не собран: VerdictFormatError: точка вердикта не той формы: 'derived' "
     "(первопричина — KeyError: 'derived')"
@@ -274,22 +276,23 @@ def test_failed_render_drops_only_its_own_case(
     out_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """M92: упавший рисунок одного PDF — его судьба; контент-запрет остаётся запретом."""
-    world(Seed(FIRST), Seed(SECOND), Seed(BLOCKED, group=Group.MEDIUM, geo="BY"))
+    """M92: упавший рисунок одного PDF — его судьба; кейс гео BY рядом собран."""
+    world(Seed(FIRST), Seed(SECOND), Seed(BELARUS, group=Group.MEDIUM, geo="BY"))
     _render_fails_for(monkeypatch, SECOND)
 
     card = _build_cases(client)
 
     fates = _fates(card)
+    # M190 — у кейса гео BY исход «собран», а не `case_blocked`
     assert {domain: outcome for domain, (outcome, _) in fates.items()} == {
         FIRST: "ok",
         SECOND: "failed",
-        BLOCKED: "case_blocked",
+        BELARUS: "ok",
     }
     assert fates[SECOND][1] == "не собран: RuntimeError: рисунок упал на тесте"
-    assert "контент-запрет: гео: «BY»" in fates[BLOCKED][1]
+    assert "публикацию решает PR-отдел — гео: «BY»" in fates[BELARUS][1]
     assert card["status"] == "partial"
-    assert _packed(out_dir) == {f"{FIRST} — Кейс v1.pdf"}
+    assert _packed(out_dir) == {f"{FIRST} — Кейс v1.pdf", f"{BELARUS} — Кейс v1.pdf"}
 
 
 def test_all_failed_cases_still_close_the_run_with_fates(
