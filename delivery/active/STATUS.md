@@ -1,33 +1,33 @@
 # Active delivery status
 
-- **slug:** two-of-three
+- **slug:** supporting-from-zero
 - **stack:** delivery@2.00, cqg@2.55, okf@1.19
 - **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
 - **class:** M
 - **kind:** feature
-- **repro_test:** tests/test_two_of_three.py (M170–M175, M177, M179), tests/test_units_profile.py (M178)
-- **diagnosis:** n/a reason=причина названа кодом: подтверждающих метрик у групп две (`rules._supporting`), `supporting_required` разбор ограничивает двумя (`thresholds.GroupRule`), а DR покупается после классификации (`DOMAIN_RATING_HISTORY.stage == 3`)
+- **repro_test:** tests/test_supporting_from_zero.py (M180–M184)
+- **diagnosis:** n/a reason=причина названа кодом: ссылающиеся домены и ключи засчитываются только процентом (`rules._pct_check`), а от нуля процента нет (`deltas.delta_of`) — запись остаётся с пустым фактом, и карточка называет его «нет данных»
 - **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
-- **human_ok_spec:** yes at=2026-12-03T15:19 by=human:anthony reason=примеры M170–M179 подписаны в тексте коммита `306b73e`, после кода и до слияния; слово владельца — в чате сессии агента
+- **human_ok_spec:** yes at=2026-12-04T12:04 by=human:anthony reason=примеры M180–M185 подписаны в тексте коммита `aede927`, после кода и до слияния; слово владельца — в чате сессии агента
 - **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
-- **artifact_oracle:** web/src/pages/__tests__/thresholds-edit.test.tsx reason=экран «Пороги» — условия группы словами и поле формы (M176); пустой факт DR на карточке — через API с журналом расхода в tests/test_two_of_three.py (M173); стенд — версия с порогом DR через экран, шаг 2 с DR, карточка и PDF проекта, ставшего «хорошим» через DR
+- **artifact_oracle:** web/src/pages/__tests__/thresholds-edit.test.tsx reason=экран «Пороги» — условия группы словами и поля формы (M185); запись с нуля на карточке — через `_reason` в tests/test_supporting_from_zero.py (M182); стенд — версия с порогами с нуля через экран, карточка и PDF нового сайта, ставшего «хорошим» через подтверждающие с нуля
 - **ci-oracles:** tooling
-- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `two-of-three` поверх `thresholds-window` в том же дереве; основная копия остаётся на `main`
+- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `supporting-from-zero` поверх `two-of-three` в том же дереве; основная копия остаётся на `main`
 - **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
 - **blockers:** none
 - **new_dependency:** none
-- **runtime_paths:** src/ahrefs_cases/collect/endpoints.py <!-- DR переходит на шаг 2: что кандидат получает DR до классификации, а ступень кейса его не докупает, проверено прогоном шага 2 и кейса на стенде (фикстурный провайдер, журнал расхода) -->
-- **irreversible_surfaces:** none reason=схема базы не меняется, миграций нет; поле порогов необязательное — прежние версии разбираются как были; откат кода возвращает DR на ступень кейса, купленное остаётся в кэше
+- **runtime_paths:** none reason=Ahrefs не вызывается: правило считает по купленным рядам, новых покупок нет
+- **irreversible_surfaces:** none reason=схема базы не меняется, миграций нет; поля порогов необязательные — прежние версии разбираются как были; откат кода возвращает прежние записи при следующем пересчёте
 - **model_surface:** n/a reason=модель не вызывается
 - **rule_enforcers:** n/a reason=model_surface не объявлена
 - **canon_drift_waiver:** no
 - **baseline_growth_waiver:** no
 - **waivers:** none
 - **observability:** 1
-- **observe_signal:** на проде после выкатки, версии порогов с порогом DR и пересборки: у «хорошего» в объяснении три подтверждающие записи и число сработавших; в журнале расхода `domain-rating-history` — на шаге 2 кандидатам, по 50 units, а на ступени кейса его нет
+- **observe_signal:** на проде после выкатки, версии порогов с порогами с нуля и пересборки: у проектов с нулём ссылающихся доменов или ключей в точке А в объяснении — запись «… с нуля» с приростом и порогом; на карточке у них прирост, а не «нет данных»
 - **observe_until:** 2026-12-24
 - **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from datetime import date
 from types import MappingProxyType
+from typing import NamedTuple
 
 from ahrefs_cases.classify.decision import Decision, Evidence, Reason
 from ahrefs_cases.classify.deltas import Delta, Deltas
@@ -22,6 +23,7 @@ from ahrefs_cases.storage._enums import Group, Metric
 
 _TRAFFIC = Metric.ORG_TRAFFIC
 
+PCT_SUFFIX, FROM_ZERO_SUFFIX = "_pct", "_from_zero"
 REFDOMAINS_CHECK = "refdomains_pct"
 TOP10_CHECK = "kw_top10_pct"
 TOP3_CHECK = "kw_top3_pct"
@@ -353,12 +355,14 @@ def _supporting(deltas: Deltas, rule: GroupRule, *, name: str) -> list[Reason]:
     проваленным (L18), а объяснения прежних вердиктов менялись бы без смены версии.
     """
     supporting = rule.supporting
+    keys = _FromZero(supporting.kw_from_zero_abs_min, "ключей")
     keywords = [
         _pct_check(
             f"{name}.{TOP10_CHECK}",
             deltas.top10(),
             supporting.kw_top10_growth_pct_min,
             "рост числа ключей в топ-10",
+            keys,
         )
     ]
     if supporting.kw_top3_growth_pct_min is not None:
@@ -368,6 +372,7 @@ def _supporting(deltas: Deltas, rule: GroupRule, *, name: str) -> list[Reason]:
                 deltas.metric(Metric.KW_TOP3),
                 supporting.kw_top3_growth_pct_min,
                 "рост числа ключей в топ-3",
+                keys,
             )
         )
     metrics = [
@@ -377,6 +382,7 @@ def _supporting(deltas: Deltas, rule: GroupRule, *, name: str) -> list[Reason]:
                 deltas.metric(Metric.REFDOMAINS),
                 supporting.refdomains_growth_pct_min,
                 "рост ссылающихся доменов",
+                _FromZero(supporting.refdomains_from_zero_abs_min, "доменов"),
             )
         ],
         keywords,
@@ -398,8 +404,37 @@ def _supporting(deltas: Deltas, rule: GroupRule, *, name: str) -> list[Reason]:
     return checks
 
 
-def _pct_check(subject: str, delta: Delta | None, threshold: float, note: str) -> Reason:
-    """Подтверждающая метрика в процентах: от нуля процента нет, и она не засчитана (M163)."""
+class _FromZero(NamedTuple):
+    """Порог роста с нуля подтверждающей метрики (Z72) и в чём считается её прирост."""
+
+    threshold: float | None
+    unit: str
+
+
+def _pct_check(
+    subject: str, delta: Delta | None, threshold: float, note: str, from_zero: _FromZero
+) -> Reason:
+    """Подтверждающая метрика в процентах, а с нуля — приростом в штуках (Z72).
+
+    От нуля процента нет (`deltas.delta_of`). Порог роста с нуля задан — решает
+    прирост; нет — метрика не засчитана, как до порога (M163), но запись называет
+    прирост, а не стоит пустой: точки куплены, и пустой факт карточка прочла бы
+    «нет данных». Дельты нет вовсе — факт пуст, и причину называет журнал расхода (Z25).
+    """
+    if delta is not None and delta.pct is None:
+        why = (
+            "процента от нуля нет, а порога роста с нуля в версии нет"
+            if from_zero.threshold is None
+            else "в точке А их не было"
+        )
+        return Reason(
+            subject=f"{subject.removesuffix(PCT_SUFFIX)}{FROM_ZERO_SUFFIX}",
+            fact=delta.absolute,
+            threshold=from_zero.threshold,
+            passed=from_zero.threshold is not None and delta.absolute >= from_zero.threshold,
+            note=f"{note} с нуля: {why} — прирост, {from_zero.unit}",
+            decisive=False,
+        )
     return Reason(
         subject=subject,
         fact=delta.pct if delta else None,

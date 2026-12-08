@@ -25,6 +25,8 @@ export interface GroupRule {
   kwTop10PctMin: number | null;
   kwTop3PctMin: number | null;
   drAbsMin: number | null;
+  refdomainsFromZeroMin: number | null;
+  kwFromZeroMin: number | null;
   minMonths: number | null;
 }
 
@@ -80,6 +82,14 @@ function group(payload: unknown, name: string): GroupRule | null {
     kwTop10PctMin: num(payload, 'groups', name, 'supporting', 'kw_top10_growth_pct_min'),
     kwTop3PctMin: num(payload, 'groups', name, 'supporting', 'kw_top3_growth_pct_min'),
     drAbsMin: num(payload, 'groups', name, 'supporting', 'dr_growth_abs_min'),
+    refdomainsFromZeroMin: num(
+      payload,
+      'groups',
+      name,
+      'supporting',
+      'refdomains_from_zero_abs_min',
+    ),
+    kwFromZeroMin: num(payload, 'groups', name, 'supporting', 'kw_from_zero_abs_min'),
     minMonths: num(payload, 'groups', name, 'min_months_after_start'),
   };
 }
@@ -121,6 +131,15 @@ const drPoints = (value: number) =>
   Number.isInteger(value)
     ? `+${plural(value, ['пункт', 'пункта', 'пунктов'])}`
     : `+${value.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} пункта`;
+
+/** Штуки после «от» с согласованным словом: «от 10 доменов», «от 1 домена», «от 2,5 домена» (Z72). */
+const pieces = (value: number, forms: readonly [string, string, string]) =>
+  Number.isInteger(value)
+    ? plural(value, forms)
+    : `${value.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} ${forms[0]}`;
+/** Порог роста с нуля в скобках после своей метрики; нет порога — ничего: с нуля не засчитывается. */
+const fromZero = (value: number | null, forms: readonly [string, string, string]) =>
+  value === null ? '' : ` (с нуля — от ${pieces(value, forms)})`;
 
 /** Условие по трафику: главная метрика, с неё начинается проверка. */
 function trafficLines(rule: GroupRule): string[] {
@@ -166,9 +185,11 @@ function supportingLines(rule: GroupRule): string[] {
   if (rule.kwTop10PctMin === null) return [];
 
   const top10 = `ключи в топ-10 от ${pct(rule.kwTop10PctMin)}`;
+  const keywords =
+    rule.kwTop3PctMin === null ? top10 : `${top10} или в топ-3 от ${pct(rule.kwTop3PctMin)}`;
   const metrics = [
-    `ссылающиеся домены от ${pct(rule.refdomainsPctMin)}`,
-    rule.kwTop3PctMin === null ? top10 : `${top10} или в топ-3 от ${pct(rule.kwTop3PctMin)}`,
+    `ссылающиеся домены от ${pct(rule.refdomainsPctMin)}${fromZero(rule.refdomainsFromZeroMin, ['домена', 'доменов', 'доменов'])}`,
+    `${keywords}${fromZero(rule.kwFromZeroMin, ['ключа', 'ключей', 'ключей'])}`,
   ];
   if (rule.drAbsMin !== null) metrics.push(`DR от ${drPoints(rule.drAbsMin)}`);
   const ориентиры = metrics.join(', ');

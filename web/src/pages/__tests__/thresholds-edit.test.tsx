@@ -14,6 +14,7 @@ import { forgetToken, rememberToken } from '../../api/client';
 import type { Call, Reply } from '../../test/thresholds';
 import {
   PAYLOAD_DR,
+  PAYLOAD_SUPPORTING_FROM_ZERO,
   PAYLOAD_FROM_ZERO,
   me,
   ruleset,
@@ -221,6 +222,47 @@ describe('пороги DR и топ-3 (M176)', () => {
     });
     expect(medium.supporting).toMatchObject({ dr_growth_abs_min: 3, kw_top3_growth_pct_min: 40 });
     expect(good.supporting_required).toBe(2);
+  });
+});
+
+describe('пороги роста с нуля у подтверждающих (M185)', () => {
+  it('M185: поля с нуля заполнены значениями основы, очищенное уходит null, число — числом', async () => {
+    const { calls } = server({
+      'GET /api/auth/me': ME_EDIT,
+      'GET /api/rulesets': {
+        status: 200,
+        body: [ruleset('2026-12-C', true, PAYLOAD_SUPPORTING_FROM_ZERO)],
+      },
+      'POST /api/rulesets': SAVED,
+      'POST /api/rulesets/2026-09-II/preview': { status: 200, body: PREVIEW },
+    });
+
+    showThresholds();
+    await openForm();
+    const [хорошийДомены, среднийДомены] = pairOf(
+      'Ссылающиеся домены с нуля: прирост от, доменов (пусто — не засчитываются)',
+    );
+    const [хорошийКлючи, среднийКлючи] = pairOf(
+      'Ключи с нуля: прирост от, ключей (пусто — не засчитываются)',
+    );
+    expect(хорошийДомены).toHaveValue('10');
+    expect(среднийДомены).toHaveValue('');
+    expect(хорошийКлючи).toHaveValue('20');
+    expect(среднийКлючи).toHaveValue('');
+    await userEvent.clear(хорошийДомены);
+    await userEvent.type(среднийКлючи, '7');
+    await userEvent.click(screen.getByRole('button', { name: /Сохранить версию/ }));
+
+    await waitFor(() => expect(calls.some((call) => call.method === 'POST')).toBe(true));
+    const { good, medium } = savedGroups(calls);
+    expect(good.supporting).toMatchObject({
+      refdomains_from_zero_abs_min: null,
+      kw_from_zero_abs_min: 20,
+    });
+    expect(medium.supporting).toMatchObject({
+      refdomains_from_zero_abs_min: null,
+      kw_from_zero_abs_min: 7,
+    });
   });
 });
 

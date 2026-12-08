@@ -93,6 +93,22 @@ export const PAYLOAD_DR = {
   },
 };
 
+/** Та же версия с DR и топ-3 и порогами роста с нуля у ссылающихся доменов и ключей (Z72): числа условные. */
+export const PAYLOAD_SUPPORTING_FROM_ZERO = {
+  ...PAYLOAD_DR,
+  groups: {
+    ...PAYLOAD_DR.groups,
+    good: {
+      ...PAYLOAD_DR.groups.good,
+      supporting: {
+        ...PAYLOAD_DR.groups.good.supporting,
+        refdomains_from_zero_abs_min: 10,
+        kw_from_zero_abs_min: 20,
+      },
+    },
+  },
+};
+
 export function ruleset(version: string, isActive: boolean, payload: object = PAYLOAD, id = 1) {
   return {
     id,
