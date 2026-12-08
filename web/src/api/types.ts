@@ -150,6 +150,10 @@ export interface ComparisonRow {
   absolute: number;
   /** `null` — рост от нулевой базы: процента у него нет. */
   pct: number | null;
+  /** Точки и рост так, как их печатает кейс (`cases.format`): DR — пунктами (Z74). */
+  shown_before: string;
+  shown_after: string;
+  shown_growth: string;
 }
 
 export interface ReasonRow {

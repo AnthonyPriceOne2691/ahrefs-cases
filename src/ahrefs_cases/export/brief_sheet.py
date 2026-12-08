@@ -18,7 +18,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from ahrefs_cases.cases.format import percent
+from ahrefs_cases.cases.format import growth
 from ahrefs_cases.cases.model import CaseData, late_point_a
 from ahrefs_cases.export.brief_known import BriefFacts, known_for
 from ahrefs_cases.storage._enums import Metric
@@ -63,7 +63,7 @@ def _period(case: CaseData) -> str:
 
 
 def _growth(case: CaseData) -> str:
-    shown = [f"{change.label} {percent(change.pct)}" for change in case.changes if change.grew]
+    shown = [f"{change.label} {growth(change)}" for change in case.changes if change.grew]
     return "; ".join(shown)
 
 

@@ -20,8 +20,8 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
 from ahrefs_cases import config
-from ahrefs_cases.cases.format import number, percent
-from ahrefs_cases.cases.model import CaseData, Change
+from ahrefs_cases.cases.format import growth, number
+from ahrefs_cases.cases.model import CaseData
 from ahrefs_cases.export.ahrefs_links import report_links
 from ahrefs_cases.export.brief_sheet import EMPTY, brief_sections
 from ahrefs_cases.export.charts import SUBJECT_COLORS, curve_blocks
@@ -173,8 +173,3 @@ def _environment(templates_dir: Path | None) -> Environment:
     environment.filters["num"] = number
     environment.filters["growth"] = growth
     return environment
-
-
-def growth(change: Change) -> str:
-    """Рост метрики для шаблона. Форматирование — `cases.format`, один на всех."""
-    return percent(change.pct)

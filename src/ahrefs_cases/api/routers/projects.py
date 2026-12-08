@@ -31,7 +31,8 @@ from ahrefs_cases.api.schemas import (
     VerdictView,
 )
 from ahrefs_cases.cases.builder import chart_series
-from ahrefs_cases.cases.model import CASE_SUBJECTS, SUBJECT_LABELS, Period, late_point_a
+from ahrefs_cases.cases.format import growth, number
+from ahrefs_cases.cases.model import CASE_SUBJECTS, SUBJECT_LABELS, Change, Period, late_point_a
 from ahrefs_cases.classify.deltas import delta_of
 from ahrefs_cases.classify.points import window_from
 from ahrefs_cases.classify.rules import SUPPORTING_METRICS
@@ -409,9 +410,10 @@ def _reason(check: dict[str, Any], bought: frozenset[Metric] | None) -> ReasonRo
 def _comparison(verdict: Verdict) -> list[ComparisonRow]:
     """Таблица «А → Б» — та же, что в кейсе, и собранная из того же.
 
-    Подписи берутся из словаря кейса, рост — из арифметики классификации. Ни то,
-    ни другое не повторяется на фронте: две копии разошлись бы, и экран с PDF
-    начали бы называть метрики по-разному (урок L75).
+    Подписи берутся из словаря кейса, рост — из арифметики классификации, а
+    печатает числа и рост `cases.format`, как лист (Z74). Ничто из этого не
+    повторяется на фронте: две копии разошлись бы, и экран с PDF начали бы
+    называть и считать по-разному (урок L75).
 
     Порядок — `CASE_SUBJECTS`: он выбран для клиентского листа, и держать на
     экране другой значило бы заставлять человека искать строку заново.
@@ -432,6 +434,9 @@ def _comparison(verdict: Verdict) -> list[ComparisonRow]:
                 after=change.after,
                 absolute=change.absolute,
                 pct=change.pct,
+                shown_before=number(change.before),
+                shown_after=number(change.after),
+                shown_growth=growth(Change(subject=subject, delta=change)),
             )
         )
     return rows

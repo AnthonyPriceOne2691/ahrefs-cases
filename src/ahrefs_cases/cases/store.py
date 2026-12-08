@@ -21,7 +21,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ahrefs_cases.cases.format import number, percent
+from ahrefs_cases.cases.format import growth, number
 from ahrefs_cases.cases.model import CaseData
 from ahrefs_cases.storage._enums import ArtifactFormat, CaseStatus, ProjectStatus
 from ahrefs_cases.storage.models.case import Case, CaseArtifact
@@ -103,5 +103,5 @@ def _highlight_json(change: Any) -> dict[str, Any]:
         "before": change.before,
         "after": change.after,
         "pct": change.pct,
-        "shown": f"{number(change.before)} → {number(change.after)} ({percent(change.pct)})",
+        "shown": f"{number(change.before)} → {number(change.after)} ({growth(change)})",
     }
