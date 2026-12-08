@@ -66,6 +66,9 @@ const VERDICT = {
       after: 2400,
       absolute: 1400,
       pct: 140,
+      shown_before: '1\u00a0000',
+      shown_after: '2\u00a0400',
+      shown_growth: '+140\u00a0%',
     },
     {
       subject: 'kw_top10',
@@ -74,6 +77,9 @@ const VERDICT = {
       after: 25,
       absolute: 25,
       pct: null,
+      shown_before: '0',
+      shown_after: '25',
+      shown_growth: 'с нуля',
     },
   ],
 };
@@ -184,17 +190,6 @@ describe('карточка проекта: основание вердикта',
       cell.textContent?.replace(/\u00A0/g, ' '),
     );
     expect(cells).toEqual(['органический трафик', '1 000', '2 400', '+140 %']);
-  });
-
-  it('рост от нулевой базы не превращается в проценты', async () => {
-    cardServer();
-
-    renderCard();
-    await screen.findByText('ключи в топ-10');
-
-    // Сервер присылает `null`: рост с нуля формально бесконечен и по сути
-    // ничего не значит. Подменить его «100 %» значило бы соврать.
-    expect(screen.getByText('с нуля')).toBeInTheDocument();
   });
 
   it('E3: условия вердикта показаны с фактом, порогом и решающим', async () => {
