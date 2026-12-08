@@ -137,7 +137,7 @@
 | шаг 1, все проекты | `metrics-history` | full_history | 11 | 209 | 100 | 20900 |
 | шаг 2, кандидаты | `keywords-history` | two_points | 6 | 100 | 30 | 3000 |
 | шаг 2, кандидаты | `refdomains-history` | two_points | 6 | 100 | 30 | 3000 |
-| ступень кейса | `domain-rating-history` | full_history | 2 | 50 | 10 | 500 |
+| шаг 2, кандидаты | `domain-rating-history` | full_history | 2 | 50 | 30 | 1500 |
 | ступень кейса | `keywords-graph` | серия (по назначению) | 3 | 57 | 10 | 570 |
 | ступень кейса | `metrics-value` | two_points | 11 | 100 | 10 | 1000 |
 | **Итого** | | | | | | **N** |

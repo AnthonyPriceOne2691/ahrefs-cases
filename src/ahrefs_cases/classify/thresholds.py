@@ -83,19 +83,53 @@ class TrafficRule(_Model):
 
 
 class Supporting(_Model):
-    """Подтверждающие метрики: ссылочное и позиции."""
+    """Подтверждающие метрики: ссылочное, позиции и — если порог задан — DR."""
 
     refdomains_growth_pct_min: float
     kw_top10_growth_pct_min: float
+    kw_top3_growth_pct_min: float | None = Field(None, gt=0)
+    """Рост числа ключей в топ-3, %: метрика ключей засчитана, если вырос топ-10 **или** топ-3 (Z71).
+
+    Метрика остаётся одной из трёх, а не становится четвёртой: ключ, перешедший с
+    4–10 мест в 1–3, топ-10 не двигает, а засчитанный дважды сделал бы «две из
+    трёх» из одной. `None` — только топ-10, как до поля. Ноль запрещён по той же
+    причине, что у DR: «рост от 0 %» засчитывал бы сайт без роста (L95).
+    """
+    dr_growth_abs_min: float | None = Field(None, gt=0)
+    """Прирост DR в пунктах — третья подтверждающая метрика (Z71).
+
+    Пункты, а не проценты: DR — логарифмическая шкала 0–100, и +5 у DR 10 и у DR 60
+    в процентах — разные вещи, а от DR 0 процента нет вовсе. `None` — DR не
+    считается, подтверждающих метрик две, как до поля. Ноль запрещён: «прирост от
+    нуля» засчитывал бы сайт без роста и читался бы рабочим правилом (L95).
+    """
+
+    def metrics_given(self) -> int:
+        """Сколько подтверждающих метрик задаёт версия: две или три (топ-3 — внутри ключей)."""
+        return 2 if self.dr_growth_abs_min is None else 3
 
 
 class GroupRule(_Model):
     """Правило одной группы целиком."""
 
     org_traffic: TrafficRule
-    supporting_required: int = Field(1, ge=0, le=2)
+    supporting_required: int = Field(1, ge=0, le=3)
     supporting: Supporting
     min_months_after_start: int = Field(3, ge=1, le=36)
+
+    @model_validator(mode="after")
+    def supporting_is_reachable(self) -> GroupRule:
+        """«Нужно N подтверждающих» не больше, чем задано: иначе группа недостижима молча (Z71)."""
+        given = self.supporting.metrics_given()
+        if self.supporting_required > given:
+            message = (
+                f"supporting_required = {self.supporting_required}, а подтверждающих "
+                f"метрик задано {given}: группа недостижима — ни один проект в неё не "
+                "попадёт. Третья метрика — порог DR (supporting.dr_growth_abs_min): "
+                "задайте его или уменьшите supporting_required."
+            )
+            raise ValueError(message)
+        return self
 
 
 class Duration(_Model):

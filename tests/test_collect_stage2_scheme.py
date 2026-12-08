@@ -131,10 +131,11 @@ async def test_schemes_are_counted_per_endpoint(db_session: AsyncSession) -> Non
     """E3: схема выбирается на **пару** «проект + endpoint», и так же считается.
 
     Раньше пример показывал расхождение схем у одного проекта; после замера
-    цены у обоих endpoint'ов шага 2 совпали, и расхождения больше нет. Само
-    правило от этого не изменилось, и проверять надо его: отчёт считает
-    **проекты** по каждому endpoint'у, а не задачи — у пары их может быть две,
-    и счёт по задачам дал бы число, которого нет ни у кого на экране (L13).
+    цены у обоих endpoint'ов шага 2 совпали, и расхождения не стало. С
+    03.12.2026 на шаге 2 и DR (M177) — и расхождение вернулось: ключи и ссылки
+    идут точками, DR историей. Отчёт считает **проекты** по каждому endpoint'у,
+    а не задачи — у пары их может быть две, и счёт по задачам дал бы число,
+    которого нет ни у кого на экране.
     """
     project = await _project(db_session, "mixed.example.com")
 
@@ -146,20 +147,24 @@ async def test_schemes_are_counted_per_endpoint(db_session: AsyncSession) -> Non
     schemes = {endpoint: choice.scheme for (_pid, endpoint), choice in plan.choices.items()}
     assert schemes["keywords-history"] is CollectScheme.TWO_POINTS
     assert schemes["refdomains-history"] is CollectScheme.TWO_POINTS
+    assert schemes["domain-rating-history"] is CollectScheme.FULL_HISTORY
     assert breakdown.projects(CollectScheme.TWO_POINTS) == 2, "по проекту на каждый endpoint"
-    assert len(plan.tasks) == 4, "по две точки на каждый из двух endpoint'ов"
+    assert breakdown.projects(CollectScheme.FULL_HISTORY) == 1
+    assert len(plan.tasks) == 5, "по две точки на ключи и ссылки, одна история DR"
     lines = "\n".join(breakdown.as_lines())
     assert "keywords-history two_points: 1 проект(ов)" in lines
     assert "refdomains-history two_points: 1 проект(ов)" in lines
+    assert "domain-rating-history full_history: 1 проект(ов)" in lines
 
 
 async def test_estimate_for_thirty_candidates(db_session: AsyncSession) -> None:
-    """E5: тридцать кандидатов стоят 6 000 units вместо 6 480.
+    """E5: тридцать кандидатов стоят N units вместо N.
 
     Число приёмки переписано 12.09.2026: по замеренным ценам шаг 2 подешевел
     втрое (было N), а вместе с ним растаяла и сама экономия схемы — 480
     units на тридцати проектах против прежних 21 420. Шаг 2 перестал быть
-    самой дорогой частью прогона.
+    самой дорогой частью прогона. С 03.12.2026 в нём и DR (M177): +1 500, и
+    история DR — сама дешёвая схема, поэтому экономия та же — 480.
     """
     projects = [await _project(db_session, f"c{index}.example.com") for index in range(30)]
 
@@ -168,9 +173,9 @@ async def test_estimate_for_thirty_candidates(db_session: AsyncSession) -> None:
     )
     breakdown = plan.scheme_breakdown()
 
-    assert plan.estimated_units() == 6_000
-    assert breakdown.units_if_history == 6_480
-    assert breakdown.units_if_auto == 6_000
+    assert plan.estimated_units() == 7_500
+    assert breakdown.units_if_history == ...
+    assert breakdown.units_if_auto == 7_500
     assert "экономия 480" in "\n".join(breakdown.as_lines())
 
 

@@ -77,8 +77,8 @@ Ahrefs продаёт данные порциями: каждый запрос �
 | Шаг | Кому | Что покупает | Кто даёт список |
 |---|---|---|---|
 | 1 `build_stage1_plan` | всем проектам списка | `metrics-history` | вся база / `--only` |
-| 2 `build_stage2_plan` | только кандидатам | подтверждающие метрики | `classify/candidates.stage2_candidates` |
-| кейс `build_case_plan` | только `good`/`medium` | DR, кривая позиций, `org_cost` | вердикты активной версии (`cli/collect_commands._case_data`) |
+| 2 `build_stage2_plan` | только кандидатам | подтверждающие метрики: ключи, ссылающиеся домены, DR | `classify/candidates.stage2_candidates` |
+| кейс `build_case_plan` | только `good`/`medium` | кривая позиций, `org_cost` | вердикты активной версии (`cli/collect_commands._case_data`) |
 
 Шаг 2 платится только кандидатам (`classify/candidates.py`): кандидат — тот, кого
 действующие пороги **уже не считают `poor`** по данным шага 1
@@ -152,13 +152,15 @@ Ahrefs, закэшированное входит нулём. `scheme.breakdown`
 | шаг 1 | `metrics-history` | `full_history` | 209 | 100 | 20 900 |
 | шаг 2 | `keywords-history` | `two_points` | 100 | 30 | 3 000 |
 | шаг 2 | `refdomains-history` | `two_points` | 100 | 30 | 3 000 |
-| кейс | `domain-rating-history` | `full_history` | 50 | 10 | 500 |
+| шаг 2 | `domain-rating-history` | `full_history` | 50 | 30 | 1 500 |
 | кейс | `keywords-graph` | серия по назначению | 57 | 10 | 570 |
 | кейс | `metrics-value` | `two_points` | 100 | 10 | 1 000 |
 | **Итого** | | | | | **N** (N на домен) |
 
-Маршрут «точки везде» (`--stage1 auto`) — N, но даёт дыру во всю середину
-периода (Z6) и делает диагностику «плохих» платной.
+DR до 03.12.2026 покупался на ступени кейса десяти проектам (500 units, итог
+N); третьей подтверждающей метрикой он стал нужен вердикту и переехал на шаг 2
+(Z71). Маршрут «точки везде» (`--stage1 auto`) — N, но даёт дыру во всю
+середину периода (Z6) и делает диагностику «плохих» платной.
 
 ## 5. Как выносится вердикт
 
@@ -191,9 +193,14 @@ Ahrefs (о ней судит правило достоверности сери�
 `org_traffic.growth_pct_min` — решающее; `{group}.org_traffic_abs` ≥
 `growth_abs_min`, если задан, — решающее; `{group}.months_after_start` ≥
 `min_months_after_start` группы — решающее. Подтверждающие
-(`{group}.refdomains_pct`, `{group}.kw_top10_pct`) — **не решающие**, они только в
+(`{group}.refdomains_pct`, `{group}.kw_top10_pct`, а у версии с порогами — ещё
+`{group}.kw_top3_pct` и `{group}.dr_abs`) — **не решающие**, они только в
 объяснении; решает их число — `{group}.supporting_required` сравнивает, сколько
-сработало, с `supporting_required` (у `good` 1, у `medium` 0). Справочные записи,
+**метрик** сработало, с `supporting_required` (в сиде умолчаний у `good` 1, у
+`medium` 0; от 0 до 3). Метрик две или три: ссылающиеся домены, ключи (топ-10
+**или** топ-3 — одна метрика) и, если задан порог `dr_growth_abs_min`, DR —
+прирост в пунктах, от DR 0 тоже. Версия, которая просит больше, чем задаёт,
+отказывает при разборе (Z71). Справочные записи,
 группу не меняющие: `history_truncated` (история начинается позже старта больше
 чем на месяц) и `point_a_months_used` / `point_b_months_used`.
 

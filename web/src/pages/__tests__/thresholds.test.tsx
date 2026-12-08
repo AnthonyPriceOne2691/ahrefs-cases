@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { forgetToken, rememberToken } from '../../api/client';
 import {
   PAYLOAD,
+  PAYLOAD_DR,
   PAYLOAD_FROM_ZERO,
   me,
   ruleset,
@@ -115,6 +116,47 @@ describe('действующая версия', () => {
 
     // «Конец периода не ниже пика на 0 %» читалось бы как работающее правило.
     expect(screen.getAllByText('не задано').length).toBe(2);
+  });
+});
+
+describe('пороги DR и топ-3 (M176)', () => {
+  it('M176: порог DR — третья подтверждающая метрика, порог топ-3 — внутри метрики ключей', async () => {
+    server({
+      'GET /api/auth/me': ME,
+      'GET /api/rulesets': { status: 200, body: [ruleset('2026-12-B', true, PAYLOAD_DR)] },
+    });
+
+    showThresholds();
+    await openVersion('2026-12-B');
+
+    expect(
+      await screen.findByText(
+        'Подтверждающих метрик нужно 2 из 3: ссылающиеся домены от 50 %, ключи в топ-10 от 50 % или в топ-3 от 50 %, DR от +5 пунктов',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Подтверждающие метрики не требуются (ориентиры: ссылающиеся домены от 10 %, ключи в топ-10 от 20 %)',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('M176: у версии без порогов DR и топ-3 — две подтверждающие метрики, как до поставки', async () => {
+    server({
+      'GET /api/auth/me': ME,
+      'GET /api/rulesets': { status: 200, body: [ruleset('2026-09-I', true)] },
+    });
+
+    showThresholds();
+    await openVersion();
+
+    expect(
+      await screen.findByText(
+        'Подтверждающих метрик нужно 1 из 2: ссылающиеся домены от 50 %, ключи в топ-10 от 50 %',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/DR от/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/в топ-3/)).not.toBeInTheDocument();
   });
 });
 

@@ -21,7 +21,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ahrefs_cases.classify.series import FLOW_METRICS, aggregate
 from ahrefs_cases.collect.cache import missing_span
 from ahrefs_cases.collect.endpoints import (
-    DOMAIN_RATING_HISTORY,
     KEYWORDS_GRAPH,
     KEYWORDS_HISTORY,
     METRICS_VALUE,
@@ -212,6 +211,8 @@ async def test_estimate_for_ten_cases(db_session: AsyncSession) -> None:
     подешевела вдвое, и не потому, что мы её оптимизировали: позиции и DR
     оказались в разы дешевле, чем считала модель. Экономия от состава полей при
     этом почти растаяла — платить всё равно приходится минимум за запрос.
+    С 03.12.2026 DR покупается на шаге 2 (M177), и ступень кейса дешевеет ещё
+    на 50 units за кейс: было 2 000.
     """
     projects = []
     for index in range(10):
@@ -223,36 +224,10 @@ async def test_estimate_for_ten_cases(db_session: AsyncSession) -> None:
         db_session, projects, source=MetricSource.FIXTURE, now=NOW, windows=WINDOWS
     )
 
-    assert plan.estimated_units() == 2_000
-    assert len(STAGE3_SPECS) == 3, "кривая позиций, стоимость трафика и DR"
+    assert plan.estimated_units() == 1_500
+    assert len(STAGE3_SPECS) == 2, "кривая позиций и стоимость трафика"
     per_case = plan.estimated_units() / len(projects)
-    assert per_case == 200, "50 за дыру в кривой, 100 за стоимость трафика, 50 за DR историей"
-
-
-async def test_dr_is_bought_as_a_number_for_cases(db_session: AsyncSession) -> None:
-    """E10: DR — must-have по ТЗ, и в кейсе это число.
-
-    **Числа переписаны 12.09.2026 по замеру живым ключом.** DR считался дорогим
-    (11 за строку) и потому покупался двумя точками; на деле строка стоит
-    **единицу**, и вся история за период — 50 units против 100 за две точки.
-    Планировщик выбирает по цене и берёт историю; в кейсе DR остаётся числом
-    «было → стало», просто крайние точки теперь достаются из серии.
-
-    Открытие того же класса, что урок L33: решение «выключить по цене» держалось
-    на цене, которую никто не мерил.
-    """
-    project = await _project(db_session, "dr.example.com")
-
-    plan = await build_case_plan(
-        db_session, [project], source=MetricSource.FIXTURE, now=NOW, windows=WINDOWS
-    )
-
-    choice = plan.choices[(project.id, DOMAIN_RATING_HISTORY.name)]
-    tasks = [task for task in plan.tasks if task.spec is DOMAIN_RATING_HISTORY]
-    assert choice.scheme is CollectScheme.FULL_HISTORY, "история дешевле двух точек"
-    assert sum(task.estimated_units() for task in tasks) == 50
-    assert choice.units_full_history == 50, "18 строк по 1 не пробивают минимум запроса"
-    assert choice.units_two_points == 100, "а две точки — это два минимума"
+    assert per_case == 150, "50 за дыру в кривой, 100 за стоимость трафика"
 
 
 @pytest.mark.parametrize(

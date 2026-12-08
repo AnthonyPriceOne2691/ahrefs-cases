@@ -133,12 +133,12 @@ def profile(
     """
     stages = (
         Stage("шаг 1, все проекты", (METRICS_HISTORY,), projects),
-        Stage("шаг 2, кандидаты", (KEYWORDS_HISTORY, REFDOMAINS_HISTORY), candidates),
         Stage(
-            "ступень кейса",
-            (DOMAIN_RATING_HISTORY, KEYWORDS_GRAPH, METRICS_VALUE),
-            cases,
+            "шаг 2, кандидаты",
+            (KEYWORDS_HISTORY, REFDOMAINS_HISTORY, DOMAIN_RATING_HISTORY),
+            candidates,
         ),
+        Stage("ступень кейса", (KEYWORDS_GRAPH, METRICS_VALUE), cases),
     )
     lines = []
     for stage in stages:

@@ -76,6 +76,23 @@ export const PAYLOAD_FROM_ZERO = {
   },
 };
 
+/** Та же версия с порогами DR и топ-3 у «хорошего» и двумя метриками из трёх: числа условные, как в примерах спеки. */
+export const PAYLOAD_DR = {
+  ...PAYLOAD,
+  groups: {
+    ...PAYLOAD.groups,
+    good: {
+      ...PAYLOAD.groups.good,
+      supporting_required: 2,
+      supporting: {
+        ...PAYLOAD.groups.good.supporting,
+        kw_top3_growth_pct_min: 50,
+        dr_growth_abs_min: 5,
+      },
+    },
+  },
+};
+
 export function ruleset(version: string, isActive: boolean, payload: object = PAYLOAD, id = 1) {
   return {
     id,
