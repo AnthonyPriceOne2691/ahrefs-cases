@@ -5,16 +5,16 @@
 - **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
 - **class:** S
 - **kind:** feature
-- **repro_test:** tests/test_dr_points.py (M194–M201; экран карточки — web/src/pages/__tests__/card-comparison.test.tsx)
+- **repro_test:** tests/test_dr_points.py (M194–M202; экран карточки — web/src/pages/__tests__/card-comparison.test.tsx)
 - **diagnosis:** n/a reason=причина названа кодом: рост любой метрики печатает `cases.format.percent(change.pct)`, а правило «двух из трёх» считает прирост DR пунктами (`Supporting.dr_growth_abs_min`, Z71); решено: пункты и для кейса
 - **phase:** implement
 - **builder:** agent:claude
 - **verifier:** human:anthony
-- **human_ok_spec:** n/a reason=класс S (§2.2): mini-spec в tasks.md; примеры M194–M201 — на подпись владельцу до слияния
+- **human_ok_spec:** n/a reason=класс S (§2.2): mini-spec в tasks.md; примеры M194–M202 — на подпись владельцу до слияния
 - **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
-- **artifact_oracle:** tests/test_dr_points.py reason=таблица, плитка, текст кейса, лист брифа и подсветка в базе — DR пунктами (M194–M199); строки таблицы карточки печатает сервер (M200), 0 → 0 — «—» (M201); экран — `web/src/pages/__tests__/card-comparison.test.tsx`; стенд — карточка и PDF кейса с DR в Chrome
+- **artifact_oracle:** tests/test_dr_points.py reason=таблица, плитка, текст кейса, лист брифа и подсветка в базе — DR пунктами (M194–M199); строки таблицы карточки печатает сервер (M200), 0 → 0 — «—» (M201); консольный предпросмотр — та же строка, что лист (M202); экран — `web/src/pages/__tests__/card-comparison.test.tsx`; стенд — карточка и PDF кейса с DR в Chrome
 - **ci-oracles:** tooling
 - **worktree:** .claude/worktrees/run-1011-fixes reason=ветка `dr-points` от `main` (`686940e`) в том же дереве; основная копия остаётся на `main`
 - **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
