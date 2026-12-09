@@ -5,16 +5,16 @@
 - **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
 - **class:** M
 - **kind:** feature
-- **repro_test:** tests/test_point_b_after_end.py (M203–M215; экран порогов — web/src/pages/__tests__/thresholds.test.tsx)
+- **repro_test:** tests/test_point_b_after_end.py (M203–M211)
 - **diagnosis:** n/a reason=причина названа кодом: точка Б стоит на `scheme.measured_end` — меньшем из конца периода и последнего полного месяца; решено мерить эффект и после конца кампании, через 3 месяца
-- **phase:** specify
+- **phase:** plan
 - **builder:** agent:claude
 - **verifier:** human:anthony
-- **human_ok_spec:** deferred reason=примеры M203–M215 уходят владельцу на подпись до слияния; два вопроса открыты — кампания того же сайта внутри окна эффекта (M211) и неполное окно эффекта (M205, M213)
+- **human_ok_spec:** deferred reason=примеры M203–M211 (и M212–M215 следующей поставки) уходят владельцу на подпись до слияния; два вопроса открыты — кампания того же сайта внутри окна эффекта (M211) и неполное окно эффекта (M205)
 - **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
-- **artifact_oracle:** tests/test_point_b_after_end.py reason=конец измерения, точка Б и справки вердикта (M203–M207, M210, M211), смета и докупка хвоста (M208, M209), подпись листа, график, текст кейса и бриф (M212–M214), карточка и экран порогов (M215); стенд — проект с версией порогов со сдвигом на фикстурах: смета, сбор, вердикт, карточка, PDF
+- **artifact_oracle:** tests/test_point_b_after_end.py reason=конец измерения, точка Б и справки вердикта (M203–M207, M210, M211), смета и докупка хвоста (M208, M209); стенд — версия порогов со сдвигом на фикстурах: смета, сбор, вердикт и справки на карточке
 - **ci-oracles:** tooling
 - **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `point-b-after-end` поверх `dr-points` в том же дереве; основная копия остаётся на `main`
 - **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
