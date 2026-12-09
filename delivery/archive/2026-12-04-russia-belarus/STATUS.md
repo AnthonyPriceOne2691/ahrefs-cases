@@ -1,0 +1,33 @@
+# Active delivery status
+
+- **slug:** russia-belarus
+- **stack:** delivery@2.00, cqg@2.55, okf@1.19
+- **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
+- **class:** M
+- **kind:** feature
+- **repro_test:** tests/test_russia_belarus.py (M186–M189, M193; M190 — tests/test_cases_journal.py, M191 — tests/test_cases_pack.py и tests/test_cli_commands.py)
+- **diagnosis:** n/a reason=причина названа кодом: запрет ТЗ держит `cases/stoplist.py` — коды стран `FORBIDDEN_GEO`, основы слов и сокращения, — а `pdf_renderer.render_pdf` зовёт `ensure_publishable` до записи файла; решено: кейсы делаем, а публикацию решает PR-отдел
+- **phase:** verify
+- **builder:** agent:claude
+- **verifier:** human:anthony
+- **human_ok_spec:** yes at=2026-12-04T15:15 by=human:anthony reason=примеры M186–M193 подписаны в тексте коммита `e16f26b`, после кода и до слияния; слово владельца — в чате сессии агента
+- **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
+- **shape-oracles:** cqg-deployed
+- **behavior-oracles:** tests-present
+- **artifact_oracle:** tests/test_russia_belarus.py reason=PDF кейса с гео RU и BY рисуется (M186), список пачки «кейсы.csv» — пятая колонка «решает PR-отдел» (M187–M189), журнал прогона и коды CLI (M190, M191); экран — подпись пачки (M192, `web/src/pages/__tests__/cases.test.tsx`); стенд — пачка с проектом гео RU через CLI: архив, «кейсы.csv», PDF
+- **ci-oracles:** tooling
+- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `russia-belarus` поверх `supporting-from-zero` в том же дереве; основная копия остаётся на `main`
+- **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
+- **blockers:** none
+- **new_dependency:** none
+- **runtime_paths:** none reason=Ahrefs не вызывается: кейсы собираются из купленных рядов, новых покупок нет
+- **irreversible_surfaces:** none reason=схема базы не меняется, миграций нет; исход `case_blocked` остаётся в перечислении — им помечены прежние строки журнала; откат кода возвращает запрет
+- **model_surface:** n/a reason=модель не вызывается
+- **rule_enforcers:** n/a reason=model_surface не объявлена
+- **canon_drift_waiver:** no
+- **baseline_growth_waiver:** no
+- **waivers:** none
+- **observability:** 1
+- **observe_signal:** на проде после выкатки и пересборки: проекты с гео RU и BY в группах «хороший» и «средний» получают кейс — PDF в пачке, в «кейсы.csv» колонка «решает PR-отдел» с причиной; исходов `case_blocked` в журнале новой пересборки нет
+- **observe_until:** 2026-12-25
+- **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4

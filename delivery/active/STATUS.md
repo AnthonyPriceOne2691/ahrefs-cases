@@ -1,33 +1,33 @@
 # Active delivery status
 
-- **slug:** russia-belarus
+- **slug:** dr-points
 - **stack:** delivery@2.00, cqg@2.55, okf@1.19
 - **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
-- **class:** M
+- **class:** S
 - **kind:** feature
-- **repro_test:** tests/test_russia_belarus.py (M186–M189, M193; M190 — tests/test_cases_journal.py, M191 — tests/test_cases_pack.py и tests/test_cli_commands.py)
-- **diagnosis:** n/a reason=причина названа кодом: запрет ТЗ держит `cases/stoplist.py` — коды стран `FORBIDDEN_GEO`, основы слов и сокращения, — а `pdf_renderer.render_pdf` зовёт `ensure_publishable` до записи файла; решено: кейсы делаем, а публикацию решает PR-отдел
+- **repro_test:** tests/test_dr_points.py (M194–M202; экран карточки — web/src/pages/__tests__/card-comparison.test.tsx)
+- **diagnosis:** n/a reason=причина названа кодом: рост любой метрики печатает `cases.format.percent(change.pct)`, а правило «двух из трёх» считает прирост DR пунктами (`Supporting.dr_growth_abs_min`, Z71); решено: пункты и для кейса
 - **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
-- **human_ok_spec:** yes at=2026-12-04T15:15 by=human:anthony reason=примеры M186–M193 подписаны в тексте коммита `e16f26b`, после кода и до слияния; слово владельца — в чате сессии агента
+- **human_ok_spec:** n/a reason=класс S (§2.2): mini-spec в tasks.md; примеры M194–M202 всё равно подписаны — at=2026-12-09T11:49 by=human:anthony, текст на коммитах `63d009d` (M194–M201) и `b71cdee` (M202), после кода и до слияния; слово владельца — в чате сессии агента
 - **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
-- **artifact_oracle:** tests/test_russia_belarus.py reason=PDF кейса с гео RU и BY рисуется (M186), список пачки «кейсы.csv» — пятая колонка «решает PR-отдел» (M187–M189), журнал прогона и коды CLI (M190, M191); экран — подпись пачки (M192, `web/src/pages/__tests__/cases.test.tsx`); стенд — пачка с проектом гео RU через CLI: архив, «кейсы.csv», PDF
+- **artifact_oracle:** tests/test_dr_points.py reason=таблица, плитка, текст кейса, лист брифа и подсветка в базе — DR пунктами (M194–M199); строки таблицы карточки печатает сервер (M200), 0 → 0 — «—» (M201); консольный предпросмотр — та же строка, что лист (M202); экран — `web/src/pages/__tests__/card-comparison.test.tsx`; стенд — карточка и PDF кейса с DR в Chrome
 - **ci-oracles:** tooling
-- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `russia-belarus` поверх `supporting-from-zero` в том же дереве; основная копия остаётся на `main`
+- **worktree:** .claude/worktrees/run-1011-fixes reason=ветка `dr-points` от `main` (`686940e`) в том же дереве; основная копия остаётся на `main`
 - **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
 - **blockers:** none
 - **new_dependency:** none
-- **runtime_paths:** none reason=Ahrefs не вызывается: кейсы собираются из купленных рядов, новых покупок нет
-- **irreversible_surfaces:** none reason=схема базы не меняется, миграций нет; исход `case_blocked` остаётся в перечислении — им помечены прежние строки журнала; откат кода возвращает запрет
+- **runtime_paths:** none reason=Ahrefs не вызывается: меняется только печать роста DR
+- **irreversible_surfaces:** none reason=схема базы не меняется; подсветка пишется строкой при сборке кейса — откат кода возвращает проценты в следующих сборках
 - **model_surface:** n/a reason=модель не вызывается
 - **rule_enforcers:** n/a reason=model_surface не объявлена
 - **canon_drift_waiver:** no
 - **baseline_growth_waiver:** no
 - **waivers:** none
 - **observability:** 1
-- **observe_signal:** на проде после выкатки и пересборки: проекты с гео RU и BY в группах «хороший» и «средний» получают кейс — PDF в пачке, в «кейсы.csv» колонка «решает PR-отдел» с причиной; исходов `case_blocked` в журнале новой пересборки нет
-- **observe_until:** 2026-12-25
+- **observe_signal:** на проде после выкатки и пересборки: строка DR в PDF кейса и в «кейсы.csv» — «+N пунктов», процента у DR нет; карточка показывает те же пункты, что PDF
+- **observe_until:** 2026-12-24
 - **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4

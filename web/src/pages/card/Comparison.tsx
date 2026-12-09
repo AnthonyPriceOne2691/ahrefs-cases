@@ -1,13 +1,13 @@
 /**
  * Таблица «точка А → точка Б» — та же, что в кейсе.
  *
- * Строки приходят с сервера готовыми: подписи метрик и арифметика роста живут
- * в кейсе и классификации, и вторая копия здесь разошлась бы с первой.
+ * Строки приходят с сервера готовыми, вместе с напечатанными числами и ростом
+ * (`shown_*`): округление, рост с нуля и пункты DR (Z74) живут в кейсе, и вторая
+ * копия здесь разошлась бы с листом PDF.
  */
 import { Table, Text } from '@mantine/core';
 
 import type { ComparisonRow } from '../../api/types';
-import { growth, num } from '../format';
 
 export function Comparison({ rows, note }: { rows: ComparisonRow[]; note?: string }) {
   if (rows.length === 0) {
@@ -32,9 +32,9 @@ export function Comparison({ rows, note }: { rows: ComparisonRow[]; note?: strin
           {rows.map((row) => (
             <Table.Tr key={row.subject} data-subject={row.subject}>
               <Table.Td>{row.label}</Table.Td>
-              <Table.Td>{num(row.before)}</Table.Td>
-              <Table.Td>{num(row.after)}</Table.Td>
-              <Table.Td>{growth(row.pct, row.absolute)}</Table.Td>
+              <Table.Td>{row.shown_before}</Table.Td>
+              <Table.Td>{row.shown_after}</Table.Td>
+              <Table.Td>{row.shown_growth}</Table.Td>
             </Table.Tr>
           ))}
         </Table.Tbody>

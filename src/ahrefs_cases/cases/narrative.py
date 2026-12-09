@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 
-from ahrefs_cases.cases.format import number, percent
+from ahrefs_cases.cases.format import growth, in_rating_points, number, percent
 from ahrefs_cases.cases.model import SUBJECT_LABELS, CaseData, Change
 from ahrefs_cases.storage._enums import Metric
 from ahrefs_cases.storage.geo import WORLDWIDE, countries
@@ -149,9 +149,9 @@ def _support(case: CaseData) -> str:
 
 
 def _change_words(change: Change) -> str:
-    if change.pct is None:
+    if change.pct is None and not in_rating_points(change.subject):
         return f"с нуля до {number(change.after)}"
-    return f"{percent(change.pct)} (было {number(change.before)})"
+    return f"{growth(change)} (было {number(change.before)})"
 
 
 def _volume(case: CaseData) -> str:
@@ -193,7 +193,7 @@ def allowed_numbers(case: CaseData) -> set[str]:
         str(case.shown.end.year),
     ]
     for change in case.changes:
-        pieces.extend((number(change.before), number(change.after), percent(change.pct)))
+        pieces.extend((number(change.before), number(change.after), growth(change)))
     if case.work_volume is not None:
         pieces.append(number(float(case.work_volume)))
     return {_normalize(token) for piece in pieces for token in _NUMBER_RE.findall(piece)}

@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 from tests.sheet_pages import sheet_pages
 
+from ahrefs_cases.cases.format import percent
 from ahrefs_cases.cases.model import CaseData, Change, Period
 from ahrefs_cases.cases.stoplist import check
 from ahrefs_cases.classify.deltas import Delta
@@ -30,7 +31,6 @@ from ahrefs_cases.export.html_renderer import (
     DATA_FOOTNOTE,
     NDA_WARNING,
     number,
-    percent,
     render_html,
 )
 from ahrefs_cases.storage._enums import Group
