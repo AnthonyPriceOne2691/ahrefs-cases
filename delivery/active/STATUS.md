@@ -1,0 +1,33 @@
+# Active delivery status
+
+- **slug:** point-b-after-end
+- **stack:** delivery@2.00, cqg@2.55, okf@1.19
+- **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
+- **class:** M
+- **kind:** feature
+- **repro_test:** tests/test_point_b_after_end.py (M203–M215; экран порогов — web/src/pages/__tests__/thresholds.test.tsx)
+- **diagnosis:** n/a reason=причина названа кодом: точка Б стоит на `scheme.measured_end` — меньшем из конца периода и последнего полного месяца; решено мерить эффект и после конца кампании, через 3 месяца
+- **phase:** specify
+- **builder:** agent:claude
+- **verifier:** human:anthony
+- **human_ok_spec:** deferred reason=примеры M203–M215 уходят владельцу на подпись до слияния; два вопроса открыты — кампания того же сайта внутри окна эффекта (M211) и неполное окно эффекта (M205, M213)
+- **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
+- **shape-oracles:** cqg-deployed
+- **behavior-oracles:** tests-present
+- **artifact_oracle:** tests/test_point_b_after_end.py reason=конец измерения, точка Б и справки вердикта (M203–M207, M210, M211), смета и докупка хвоста (M208, M209), подпись листа, график, текст кейса и бриф (M212–M214), карточка и экран порогов (M215); стенд — проект с версией порогов со сдвигом на фикстурах: смета, сбор, вердикт, карточка, PDF
+- **ci-oracles:** tooling
+- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `point-b-after-end` поверх `dr-points` в том же дереве; основная копия остаётся на `main`
+- **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
+- **blockers:** none
+- **new_dependency:** none
+- **runtime_paths:** none reason=новых сетевых путей нет: те же запросы Ahrefs с другими границами окна; в разработке — fixture-провайдер, живой сбор — после сметы и согласования докупки
+- **irreversible_surfaces:** none reason=схема базы не меняется; поле — в JSON версии порогов, версии без поля считают как до поставки. Версию с полем старый код не разберёт (`extra="forbid"`): откат кода после такой версии — вместе с активацией версии без поля
+- **model_surface:** n/a reason=модель не вызывается
+- **rule_enforcers:** n/a reason=model_surface не объявлена
+- **canon_drift_waiver:** no
+- **baseline_growth_waiver:** no
+- **waivers:** none
+- **observability:** 1
+- **observe_signal:** на проде после версии порогов со сдвигом и докупки: точка Б вердикта у проектов, кончившихся раньше чем за 3 мес. до прогона, — через 3 мес. после конца работ; причина «не куплены месяцы … точка Б» уходит после сбора; смета докупки на шаге 1 — около 50 units на домен
+- **observe_until:** 2026-12-31
+- **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4
