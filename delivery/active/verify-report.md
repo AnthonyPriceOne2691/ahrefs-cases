@@ -80,6 +80,7 @@ Verifier: human:anthony
 Тесты миграций (4) в этот раз не пропущены: цикл включён на временной базе `cases_dr_ci`.
 
 ## Verdict
-- [x] READY FOR HANDOFF — оракулы зелёные; примеры M194–M202 идут владельцу на подпись до слияния
+- [x] READY FOR HANDOFF — оракулы зелёные; примеры M194–M202 подписаны human:anthony 09.12.2026 11:49, текст на
+  коммитах `63d009d` (M194–M201) и `b71cdee` (M202), после кода и до слияния (`human_ok_spec`)
 - [ ] NEED CONVERGE (new tasks)
 - [ ] BLOCKED

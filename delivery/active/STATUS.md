@@ -10,7 +10,7 @@
 - **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
-- **human_ok_spec:** n/a reason=класс S (§2.2): mini-spec в tasks.md; примеры M194–M202 — на подпись владельцу до слияния
+- **human_ok_spec:** n/a reason=класс S (§2.2): mini-spec в tasks.md; примеры M194–M202 всё равно подписаны — at=2026-12-09T11:49 by=human:anthony, текст на коммитах `63d009d` (M194–M201) и `b71cdee` (M202), после кода и до слияния; слово владельца — в чате сессии агента
 - **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
