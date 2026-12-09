@@ -151,7 +151,7 @@ def test_case_check_accepts_the_young_site_anchor() -> None:
     series = _traffic(_months(date(2025, 6, 1), 7))
     view = _view(series, date(2025, 6, 1), date(2025, 12, 31), decided_on=TODAY)
 
-    assert numbers_mismatch(project, view, series, WINDOWS) is None
+    assert numbers_mismatch(project, view, series, WINDOWS, next_start=None) is None
 
 
 def test_case_check_measures_point_b_on_the_verdict_day() -> None:
@@ -165,9 +165,9 @@ def test_case_check_measures_point_b_on_the_verdict_day() -> None:
     series = _traffic(_months(date(2026, 6, 1), 6))
     view = _view(series, date(2026, 6, 1), LAST_FULL, decided_on=TODAY)
 
-    assert numbers_mismatch(project, view, series, WINDOWS) is None
+    assert numbers_mismatch(project, view, series, WINDOWS, next_start=None) is None
     undated = _view(series, date(2026, 6, 1), LAST_FULL, decided_on=None)
-    assert numbers_mismatch(project, undated, series, WINDOWS) is not None
+    assert numbers_mismatch(project, undated, series, WINDOWS, next_start=None) is not None
 
 
 def test_case_check_still_catches_a_moved_period_end() -> None:
@@ -176,7 +176,7 @@ def test_case_check_still_catches_a_moved_period_end() -> None:
     view = _view(series, date(2026, 6, 1), LAST_FULL, decided_on=TODAY)
     moved = _case_project(date(2026, 6, 1), date(2026, 10, 31))
 
-    reason = numbers_mismatch(moved, view, series, WINDOWS)
+    reason = numbers_mismatch(moved, view, series, WINDOWS, next_start=None)
 
     assert reason is not None
     assert "точка Б" in reason and "2026-10" in reason

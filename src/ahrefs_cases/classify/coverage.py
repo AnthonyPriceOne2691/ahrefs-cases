@@ -69,6 +69,7 @@ def gap(
     *,
     period_start: date,
     period_end: date,
+    measured_end: date,
     windows: Windows,
 ) -> CoverageGap:
     """Что версия порогов просит и чего из этого **не покупали**.
@@ -89,11 +90,16 @@ def gap(
     Свалить эти случаи в один — значит потерять законный вердикт и показать
     заказчику «данных не хватает» там, где данных нет и не будет.
 
-    Отсюда достижимый случай ровно один — месяцы **вне периода работ**, которые
-    просит `pre_start_baseline_months`: шаг 1 собирается историей, то есть весь
-    период покупается целиком. Месяц внутри периода, которого нет в серии, —
-    это не пробел в покупке, а отсутствие данных у Ahrefs; о нём говорит
-    `rules._truncated_history` справочной записью, и группу она не меняет.
+    Отсюда достижимых случаев два, и оба — месяцы **вне периода работ**: до
+    старта их просит `pre_start_baseline_months`, после конца — сдвиг точки Б
+    (`point_b_after_end_months`, Z75): окно точки Б стоит у конца измерения
+    `measured_end`, а не у конца работ. Шаг 1 собирается историей, то есть весь
+    период покупается целиком. Месяц внутри периода (до конца измерения, если
+    работы ещё идут), которого нет в серии, — это не пробел в покупке, а
+    отсутствие данных у Ahrefs; о нём говорит `rules._truncated_history` справочной
+    записью, и группу она не меняет. Месяц после конца работ без строки —
+    «не куплено» и тогда, когда его купили, а Ahrefs его не знает: сайт, пропавший
+    после кампании, — ограничение, названное в Z75.
 
     **Граница проведена по периоду, а не по краям собранной серии.** Прежняя
     редакция считала непокупленным любой месяц вне серии, и живая проверка
@@ -111,11 +117,15 @@ def gap(
     if not known:
         return CoverageGap(point_a=(), point_b=(), baseline=())
 
+    bought_until = min(period_end, measured_end)
+
     def unbought(months: list[date]) -> tuple[date, ...]:
-        return tuple(m for m in months if m not in known and not (period_start <= m <= period_end))
+        return tuple(
+            m for m in months if m not in known and not (period_start <= m <= bought_until)
+        )
 
     return CoverageGap(
         point_a=unbought(points_module.window_a(period_start, windows)),
-        point_b=unbought(points_module.window_b(period_end, windows)),
+        point_b=unbought(points_module.window_b(measured_end, windows)),
         baseline=unbought(points_module.baseline_window(period_start, windows)),
     )

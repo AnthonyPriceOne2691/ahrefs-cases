@@ -29,6 +29,7 @@ from ahrefs_cases.collect.endpoints import (
     TOTAL_SEARCH_VOLUME_HISTORY,
     EndpointSpec,
 )
+from ahrefs_cases.collect.measurement import not_started, not_started_reason
 from ahrefs_cases.collect.provider import HistoryRequest
 from ahrefs_cases.collect.scheme import (
     CollectScheme,
@@ -40,8 +41,6 @@ from ahrefs_cases.collect.scheme import (
     choose_scheme,
     month_spans,
     months_of,
-    not_started,
-    not_started_reason,
     span_end,
 )
 from ahrefs_cases.config.ahrefs import CollectSchemeMode
@@ -283,8 +282,9 @@ async def build_plan(
             waiting.append(NotStarted(project_id=project.id, domain=project.domain, reason=reason))
             continue
         skip_reason = await _skip_reason(session, project, refresh=refresh)
+        next_start = await cache.next_campaign_start(session, project)
         for spec in specs:
-            choice = _choice_for(project, spec, asked, mode=mode, today=now)
+            choice = _choice_for(project, spec, asked, mode=mode, today=now, next_start=next_start)
             choices[(project.id, spec.name)] = choice
             if skip_reason is not None:
                 cached.append(_cached(project, spec, skip_reason))
@@ -348,6 +348,7 @@ def _choice_for(
     *,
     mode: CollectSchemeMode,
     today: date,
+    next_start: date | None,
 ) -> SchemeChoice:
     """Решение по паре «проект + endpoint».
 
@@ -360,20 +361,22 @@ def _choice_for(
     (`pre_start_baseline_months` — расчёт baseline'а Ф3б) и сколько добавлено
     конфигом. Раньше три месяца брались безусловно и стоили 33 units на домен,
     а читателя у них не было ни одного.
+
+    Окна копируются целиком (`replace`), меняется только запас: собранное поле за
+    полем, окно молча теряло бы новые поля версии — сдвиг точки Б не дошёл бы до покупки (L33, L63).
     """
+    lead = asked.baseline_months + config.ahrefs.history_lead_months
     return choose_scheme(
         period_start=project.period_start,
         period_end=project.period_end,
         spec=spec,
-        windows=PointWindows(
-            point_months=asked.point_months,
-            baseline_months=asked.baseline_months + config.ahrefs.history_lead_months,
-        ),
+        windows=replace(asked, baseline_months=lead),
         max_history_months=config.ahrefs.max_history_months,
         # `needs_series` бьёт цену: данные, которые существуют ради кривой,
         # нельзя купить двумя точками, как бы дёшево это ни было.
         mode="history" if spec.needs_series else mode,
         today=today,
+        next_start=next_start,
     )
 
 

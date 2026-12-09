@@ -14,6 +14,7 @@
 
     python3 scripts/units_profile.py                 # напечатать
     python3 scripts/units_profile.py --write         # вставить в документ
+    python3 scripts/units_profile.py --after-end-months 3   # точка Б через 3 мес. (Z75)
 
 Сверку документа с расчётом держит `tests/test_units_profile.py`: подорожал
 endpoint — оракул краснеет, и документ нельзя не обновить.
@@ -44,7 +45,13 @@ from ahrefs_cases.collect.endpoints import (
     REFDOMAINS_HISTORY,
     EndpointSpec,
 )
-from ahrefs_cases.collect.scheme import PointWindows, choose_scheme
+from ahrefs_cases.collect.scheme import (
+    CollectScheme,
+    PointWindows,
+    SchemeChoice,
+    choose_scheme,
+    months_of,
+)
 from ahrefs_cases.config.ahrefs import CollectSchemeMode
 
 _DOC = Path(__file__).resolve().parents[1] / "docs" / "UNITS_OPTIMIZATION.md"
@@ -86,24 +93,61 @@ class Line:
         return self.per_project * self.count
 
 
-def _cost(spec: EndpointSpec, months: int, stage1_mode: CollectSchemeMode) -> tuple[str, int]:
+def _choice(
+    spec: EndpointSpec, months: int, stage1_mode: CollectSchemeMode, after_end_months: int
+) -> SchemeChoice:
+    """Решение по endpoint'у — тем же правилом, что в прогоне (`choose_scheme`)."""
+    return choose_scheme(
+        spec=spec,
+        period_start=_shift(_ANCHOR, -months),
+        period_end=_ANCHOR,
+        windows=PointWindows(point_months=_POINT_WINDOW_MONTHS, after_end_months=after_end_months),
+        max_history_months=24,
+        mode=stage1_mode if spec is METRICS_HISTORY else "auto",
+        # Профиль — про кампанию, которая кончилась вместе с окном эффекта (Z75):
+        # мерить её можно целиком.
+        today=_shift(_ANCHOR, after_end_months + 1),
+        next_start=None,
+    )
+
+
+def _cost(
+    spec: EndpointSpec, months: int, stage1_mode: CollectSchemeMode, after_end_months: int
+) -> tuple[str, int]:
     """Цена endpoint'а на один проект и выбранная схема.
 
     Схему выбирает `choose_scheme` — то же правило, что в прогоне. Умножить
     цену строки на месяцы значило бы посчитать другой прогон: у половины
     endpoint'ов дешевле две точки, и разница на сотне доменов — тысячи units.
     """
-    choice = choose_scheme(
-        spec=spec,
-        period_start=_shift(_ANCHOR, -months),
-        period_end=_ANCHOR,
-        windows=PointWindows(point_months=_POINT_WINDOW_MONTHS),
-        max_history_months=24,
-        mode=stage1_mode if spec is METRICS_HISTORY else "auto",
-        # Профиль — про кампанию, которая кончилась: мерить её можно целиком.
-        today=_shift(_ANCHOR, 1),
-    )
+    choice = _choice(spec, months, stage1_mode, after_end_months)
     units = sum(spec.estimate_units(window.rows) for window in choice.windows)
+    return choice.scheme.value, units
+
+
+def _top_up_cost(
+    spec: EndpointSpec, months: int, stage1_mode: CollectSchemeMode, after_end_months: int
+) -> tuple[str, int]:
+    """Докупка у проекта, собранного без сдвига, — то, что просит сдвиг точки Б (Z75).
+
+    Как в плане сбора (`collect/plan.py`): история докупает хвост одним запросом
+    (`cache.next_date_from`), окно точки покупается целиком, если в нём есть
+    хоть один некупленный месяц (`cache.window_is_covered`). Минимум запроса —
+    50 units, поэтому хвост в три строки стоит столько же, сколько в одну.
+    """
+    bought = {
+        month
+        for window in _choice(spec, months, stage1_mode, 0).windows
+        for month in months_of(window.date_from, window.date_to)
+    }
+    choice = _choice(spec, months, stage1_mode, after_end_months)
+    units = 0
+    for window in choice.windows:
+        missing = [m for m in months_of(window.date_from, window.date_to) if m not in bought]
+        if not missing:
+            continue
+        whole = choice.scheme is CollectScheme.TWO_POINTS and not spec.needs_series
+        units += spec.estimate_units(window.rows if whole else len(missing))
     return choice.scheme.value, units
 
 
@@ -119,6 +163,8 @@ def profile(
     cases: int,
     months: int,
     stage1_mode: CollectSchemeMode = "history",
+    after_end_months: int = 0,
+    top_up: bool = False,
 ) -> list[Line]:
     """Смета прогона по ступеням воронки.
 
@@ -130,7 +176,12 @@ def profile(
     `stage1_mode="auto"` считает второй маршрут — «точки везде». Он дешевле, и
     именно поэтому его цена нужна рядом: разница и есть то, что мы платим за
     график, диагностику Ф3в и пересчёт окон при калибровке.
+
+    `after_end_months` — точка Б через N месяцев после конца работ (Z75): окна
+    кончаются позже, и прогон с нуля стоит дороже. `top_up=True` считает не
+    прогон с нуля, а докупку у тех, кто уже собран без сдвига.
     """
+    cost = _top_up_cost if top_up else _cost
     stages = (
         Stage("шаг 1, все проекты", (METRICS_HISTORY,), projects),
         Stage(
@@ -143,7 +194,7 @@ def profile(
     lines = []
     for stage in stages:
         for spec in stage.specs:
-            scheme, per_project = _cost(spec, months, stage1_mode)
+            scheme, per_project = cost(spec, months, stage1_mode, after_end_months)
             lines.append(
                 Line(
                     stage=stage.title,
@@ -162,12 +213,15 @@ def _spaced(value: int) -> str:
     return f"{value:,}".replace(",", "\u00a0")
 
 
-def render(lines: list[Line], *, projects: int, months: int) -> str:
+def render(lines: list[Line], *, projects: int, months: int, after_end_months: int = 0) -> str:
     """Таблица для документа. Числа те же, что вернул расчёт, без округлений."""
     total = sum(line.units for line in lines)
+    shift = (
+        f"; точка Б — через {after_end_months} мес. после конца работ" if after_end_months else ""
+    )
     head = [
         f"Профиль ТЗ: {projects} доменов, период работ {months} месяцев "
-        f"({months + 1} строк — обе границы включительно).",
+        f"({months + 1} строк — обе границы включительно){shift}.",
         "",
         "| Ступень | Endpoint | Схема | Строка | На проект | Проектов | Units |",
         "|---|---|---|---|---|---|---|",
@@ -220,21 +274,36 @@ def _main() -> int:
         default="history",
         help="схема шага 1: history — принятый маршрут, auto — «точки везде» для сравнения",
     )
+    parser.add_argument(
+        "--after-end-months",
+        type=int,
+        default=0,
+        help="точка Б через N мес. после конца работ (Z75): прогон с нуля и докупка у собранных",
+    )
     parser.add_argument("--write", action="store_true", help=f"вставить таблицу в {_DOC.name}")
     args = parser.parse_args()
 
-    lines = profile(
-        projects=args.projects,
-        candidates=args.candidates,
-        cases=args.cases,
-        months=args.months,
-        stage1_mode=args.stage1,
-    )
-    table = render(lines, projects=args.projects, months=args.months)
+    counts = {"projects": args.projects, "candidates": args.candidates, "cases": args.cases}
+    shift = args.after_end_months
+    lines = profile(**counts, months=args.months, stage1_mode=args.stage1, after_end_months=shift)
+    table = render(lines, projects=args.projects, months=args.months, after_end_months=shift)
     print(table)
+    if shift:
+        top_up = profile(
+            **counts,
+            months=args.months,
+            stage1_mode=args.stage1,
+            after_end_months=shift,
+            top_up=True,
+        )
+        print("\nДокупка у собранных без сдвига (хвост и окна точки Б):\n")
+        print(render(top_up, projects=args.projects, months=args.months, after_end_months=shift))
     if args.write:
-        if args.stage1 != "history":
-            print("\n--write пишет принятый маршрут: повтори без --stage1", file=sys.stderr)
+        if args.stage1 != "history" or shift:
+            print(
+                "\n--write пишет принятый маршрут: повтори без --stage1 и --after-end-months",
+                file=sys.stderr,
+            )
             return 1
         if not write(_DOC, table):
             print(f"\nв {_DOC} нет маркеров {_BEGIN} и {_END}", file=sys.stderr)

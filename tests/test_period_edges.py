@@ -21,18 +21,15 @@ from tests.settled import SETTLED
 
 from ahrefs_cases.collect.endpoints import METRICS_HISTORY
 from ahrefs_cases.collect.fixtures.provider import AhrefsFixture
-from ahrefs_cases.collect.plan import build_stage1_plan
-from ahrefs_cases.collect.runner import collect_all
-from ahrefs_cases.collect.scheme import (
-    CollectScheme,
-    PointWindows,
-    choose_scheme,
-    history_span,
+from ahrefs_cases.collect.measurement import (
     measured_end,
     month_end,
     not_started,
     not_started_reason,
 )
+from ahrefs_cases.collect.plan import build_stage1_plan
+from ahrefs_cases.collect.runner import collect_all
+from ahrefs_cases.collect.scheme import CollectScheme, PointWindows, choose_scheme, history_span
 from ahrefs_cases.config.ahrefs import CollectSchemeMode
 from ahrefs_cases.storage._enums import MetricSource, RunItemOutcome
 from ahrefs_cases.storage.models.project import Project
@@ -68,7 +65,7 @@ def test_measurement_ends_on_the_last_full_month(
     period_end: date, today: date, expected: date
 ) -> None:
     """M147, M148: будущее Ahrefs не принимает, текущий месяц отдаёт неполным."""
-    assert measured_end(period_end, today) == expected
+    assert measured_end(period_end, today, after_end_months=0, next_start=None) == expected
 
 
 @pytest.mark.parametrize(
@@ -113,6 +110,7 @@ def test_no_window_reaches_the_unfinished_month(mode: CollectSchemeMode, period_
         max_history_months=24,
         mode=mode,
         today=TODAY,
+        next_start=None,
     )
     span = history_span(
         period_start=start,
@@ -120,6 +118,7 @@ def test_no_window_reaches_the_unfinished_month(mode: CollectSchemeMode, period_
         windows=windows,
         max_history_months=24,
         today=TODAY,
+        next_start=None,
     )
 
     assert max(window.date_to for window in choice.windows) == LAST_FULL
@@ -139,6 +138,7 @@ def test_point_a_window_ends_on_the_last_day_of_a_month() -> None:
         max_history_months=24,
         mode="auto",
         today=SETTLED,
+        next_start=None,
     )
     bought = max(2, METRICS_HISTORY.rows_under_minimum())
 
@@ -172,6 +172,7 @@ def test_windows_end_on_a_month_end_unless_the_period_does(
         max_history_months=24,
         mode=mode,
         today=SETTLED,
+        next_start=None,
     )
 
     for window in choice.windows:

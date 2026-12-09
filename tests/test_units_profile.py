@@ -154,3 +154,23 @@ def test_points_everywhere_is_the_cheaper_route_and_we_know_its_price() -> None:
     points_everywhere = _total(**_TZ_PROFILE, stage1_mode="auto")
 
     assert accepted - points_everywhere == ...
+
+
+def test_point_b_after_the_works_costs_a_tail() -> None:
+    """Z75: точка Б через 3 мес. после конца работ — N units с нуля, N на домен.
+
+    Докупка у собранных без сдвига — хвост по минимуму запроса: 50 units на
+    проект, 150 на кандидата (три endpoint'а шага 2), 100 на кейс — N на
+    профиль ТЗ. Это числа сметы (09.12.2026); перед тратой — точная
+    смета по настоящим периодам и кэшу на экране загрузки.
+    """
+    shifted = _total(**_TZ_PROFILE, after_end_months=3)
+    lines = units_profile.profile(**_TZ_PROFILE, after_end_months=3, top_up=True)
+    per_stage = {line.stage: 0 for line in lines}
+    for line in lines:
+        per_stage[line.stage] += line.per_project
+
+    assert (shifted, round(shifted / _TZ_PROFILE["projects"])) == (..., ...)
+    assert sum(line.units for line in lines) == ...
+    assert list(per_stage.values()) == [50, 150, 100]
+    assert _total(**_TZ_PROFILE, after_end_months=0) == ..., "без сдвига — как было"

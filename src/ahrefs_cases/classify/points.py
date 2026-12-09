@@ -16,7 +16,7 @@ from datetime import date
 
 from ahrefs_cases.classify.series import MetricSeries
 from ahrefs_cases.classify.thresholds import Windows
-from ahrefs_cases.collect.scheme import measured_end
+from ahrefs_cases.collect.measurement import measured_end
 from ahrefs_cases.storage._enums import Metric
 
 KW_TOP10 = "kw_top10"
@@ -56,7 +56,7 @@ def point_a_anchor(
     есть (прогон 10.11). Тогда граница — первый месяц истории, если он внутри
     периода; запись `history_truncated` говорит об этом справкой.
 
-    Одна функция на вердикт и сверку кейса (`cases.builder.numbers_mismatch`):
+    Одна функция на вердикт и сверку кейса (`cases.numbers_check.numbers_mismatch`):
     разойдись они, кейс отказался бы ровно у тех проектов, ради которых правило.
     """
     traffic = sorted(series.get(Metric.ORG_TRAFFIC, {}))
@@ -70,17 +70,30 @@ def point_a_anchor(
 
 
 def verdict_points(
-    series: MetricSeries, period_start: date, period_end: date, windows: Windows, *, today: date
+    series: MetricSeries,
+    period_start: date,
+    period_end: date,
+    windows: Windows,
+    *,
+    today: date,
+    next_start: date | None,
 ) -> tuple[Point, Point]:
-    """Точки А и Б вердикта — одно правило на вердикт и сверку кейса (Z65, Z67).
+    """Точки А и Б вердикта — одно правило на вердикт и сверку кейса (Z65, Z67, Z75).
 
     Точка А — от `point_a_anchor`, точка Б — на конце измерения дня `today`
-    (`scheme.measured_end`). Сверка кейса передаёт день вердикта, а не сборки:
-    месяц, прошедший после вердикта, кейс не останавливает — вердикт сам говорит,
-    по какой день посчитан (`period_ongoing`).
+    (`measurement.measured_end`): через `point_b_after_end_months` после конца
+    работ, но не дальше месяца перед стартом следующей кампании сайта `next_start`.
+    Сверка кейса передаёт день вердикта, а не сборки: месяц, прошедший после
+    вердикта, кейс не останавливает — вердикт сам говорит, по какой день посчитан
+    (`period_ongoing`, `point_b_after_end`).
     """
     anchor = point_a_anchor(series, period_start, period_end, windows)
-    end = measured_end(period_end, today)
+    end = measured_end(
+        period_end,
+        today,
+        after_end_months=windows.point_b_after_end_months,
+        next_start=next_start,
+    )
     return point_a(series, anchor, windows), point_b(series, end, windows)
 
 
@@ -89,7 +102,7 @@ def point_b(series: MetricSeries, period_end: date, windows: Windows) -> Point:
 
     Конец задаёт агентство, даже если работы продолжаются: иначе кейс менялся
     бы от даты пересборки (см. докстринг `Project.period_end`). Конец позже
-    последнего полного месяца вызывающий заменяет `scheme.measured_end` (Z65).
+    последнего полного месяца вызывающий заменяет `measurement.measured_end` (Z65).
     """
     months = _window_backward(period_end, windows.point_b_months)
     return _average(series, months, at=period_end)

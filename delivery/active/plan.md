@@ -35,19 +35,24 @@
 |---|---|
 | `src/ahrefs_cases/classify/thresholds.py` | поле `point_b_after_end_months` |
 | `src/ahrefs_cases/classify/windows.py` | `PointWindows.after_end_months` из версии |
-| `src/ahrefs_cases/collect/scheme.py` | `measure`, `measured_end`, `PointWindows`, `history_span`, `choose_scheme` |
+| `src/ahrefs_cases/collect/measurement.py` | `measure`, `measured_end`, `not_started`, календарь месяцев — вынесены из `scheme.py`: с `measure` он перешёл предел длины файла (556 > 500) |
+| `src/ahrefs_cases/collect/scheme.py` | `PointWindows`, `history_span`, `choose_scheme` |
 | `src/ahrefs_cases/collect/cache.py` | `next_campaign_start`; перенос — с ним |
 | `src/ahrefs_cases/collect/plan.py` | выбор схемы — с `next_start` |
 | `src/ahrefs_cases/classify/points.py` | `verdict_points(…, next_start)` |
 | `src/ahrefs_cases/classify/coverage.py` | граница «не куплено» после конца работ |
-| `src/ahrefs_cases/classify/decision.py`, `rules.py` | факты и справки замера |
+| `src/ahrefs_cases/classify/decision.py`, `rules.py` | факты замера (`EndFacts`, `Evidence.gap`); «нет в данных Ahrefs» не говорится о непокупленных месяцах |
+| `src/ahrefs_cases/classify/end_notes.py` | справки о конце измерения; туда же — `period_ongoing` из `rules.py` (у предела длины) |
 | `src/ahrefs_cases/classify/verdicts.py` | конец измерения, следующая кампания |
-| `src/ahrefs_cases/cases/builder.py` | сверка — с `next_start` |
+| `src/ahrefs_cases/cases/builder.py`, `numbers_check.py` | сверка — с `next_start`, вынесена из `builder.py` (ровно 500 строк) |
 | `scripts/units_profile.py` | `--after-end-months` |
 | `tests/test_point_b_after_end.py` | M203–M211 |
+| `tests/test_units_profile.py` | смета со сдвигом и докупка |
 | `knowledge/…`, `docs/FINDINGS.md` | канон, Z75 |
 
-Объём — около 550 строк с тестами, 17 файлов (L262: мерить до первого коммита кода).
+Объём — около 550 строк с тестами, 17 файлов (L262: мерить до первого коммита кода). Замер до первого коммита кода
+(09.12): 24 файла, net 868 — сверх предохранителя из-за тестов (481 строка) и трёх выносов под предел длины файла;
+тесты ужаты без потери примеров — net 762.
 
 ## Rejected alternatives
 
