@@ -176,7 +176,7 @@ async def test_plan_stops_before_the_next_campaign(db_session: AsyncSession) -> 
 
 
 async def test_collection_windows_carry_the_version_shift(db_session: AsyncSession) -> None:
-    """Сдвиг доходит до сбора тем же путём, что окна точек (L63): консоль и очередь берут одно."""
+    """M208: сдвиг действующей версии доходит до сбора тем же путём, что окна точек."""
     seed = await seed_thresholds(db_session)
     seed.is_active = False
     await db_session.flush()
