@@ -10,7 +10,7 @@
 - **phase:** specify
 - **builder:** agent:claude
 - **verifier:** human:anthony
-- **human_ok_spec:** deferred reason=примеры M212–M217 (обе поставки второй части) уходят владельцу на подпись до кода; M205 и M211 — вариант «а» (вопрос открыт)
+- **human_ok_spec:** yes at=2026-12-10T13:52 by=human:anthony reason=примеры M212–M217 (обе поставки второй части) подписаны в тексте спеки на коммите `49335f5`, до кода; слово владельца — в чате сессии агента; M205 и M211 — вариант «а» (вопрос открыт)
 - **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
