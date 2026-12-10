@@ -130,6 +130,7 @@ async def test_only_the_missing_middle_is_bought(db_session: AsyncSession) -> No
         MetricSource.FIXTURE,
         window_from=START,
         window_to=date(2026, 6, 1),
+        tail=(),
     )
     plan = await build_case_plan(
         db_session, [project], source=MetricSource.FIXTURE, now=NOW, windows=WINDOWS

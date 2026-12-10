@@ -21,6 +21,7 @@ from ahrefs_cases.classify.decision import EndFacts
 from ahrefs_cases.classify.deltas import between
 from ahrefs_cases.classify.rules import Decision, Evidence, decide
 from ahrefs_cases.classify.rulesets import active_ruleset, thresholds_of
+from ahrefs_cases.collect.bought import bought_until
 from ahrefs_cases.collect.cache import next_campaign_start
 from ahrefs_cases.collect.measurement import measure, not_started, not_started_reason
 from ahrefs_cases.storage._enums import Group, Metric, MetricSource, ProjectStatus
@@ -91,7 +92,9 @@ async def compute_verdict(
     `today` — обязательным словом (L107): конец измерения — то же правило, что у
     сбора (`measurement.measure`), и без даты его не посчитать. Сдвиг точки Б —
     из версии порогов, следующая кампания сайта — из базы (Z75): сбор и вердикт
-    спрашивают её одним запросом (`cache.next_campaign_start`).
+    спрашивают её одним запросом (`cache.next_campaign_start`). Так же — память
+    сбора, по какой день куплен хвост после конца работ (`bought.bought_until`):
+    по трафику, потому что месяцы вердикта — месяцы трафика.
     """
     thresholds = thresholds_of(ruleset)
     windows = thresholds.windows
@@ -114,12 +117,14 @@ async def compute_verdict(
     # конца работ, которые просит сдвиг, — идут (M207).
     after_start = [month for month in months if project.period_start <= month <= end.at]
 
+    tail_until = await bought_until(session, project.id, (Metric.ORG_TRAFFIC,), source=source)
     gap = coverage_module.gap(
         months,
         period_start=project.period_start,
         period_end=project.period_end,
         measured_end=end.at,
         windows=windows,
+        bought_until=tail_until,
     )
     decision = decide(
         between(point_a, point_b),

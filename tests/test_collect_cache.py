@@ -64,7 +64,7 @@ def test_increment_starts_after_last_point(last_point: date | None, expected: da
     known = Coverage(last_point=last_point, fetched_at=datetime(2026, 9, 1, tzinfo=UTC))
 
     result = next_date_from(
-        known, window_from=WINDOW_FROM, window_to=WINDOW_TO, now=NOW, fresh=False
+        known, window_from=WINDOW_FROM, window_to=WINDOW_TO, now=NOW, fresh=False, tail=()
     )
 
     assert result == expected
@@ -85,7 +85,7 @@ def test_current_month_is_refetched_when_stale() -> None:
     known = Coverage(last_point=date(2026, 9, 1), fetched_at=datetime(2026, 9, 1, tzinfo=UTC))
 
     result = next_date_from(
-        known, window_from=WINDOW_FROM, window_to=date(2026, 9, 30), now=NOW, fresh=False
+        known, window_from=WINDOW_FROM, window_to=date(2026, 9, 30), now=NOW, fresh=False, tail=()
     )
 
     assert result == date(2026, 9, 1)
@@ -100,7 +100,7 @@ def test_current_month_within_ttl_is_not_refetched() -> None:
     known = Coverage(last_point=date(2026, 9, 1), fetched_at=datetime(2026, 9, 15, tzinfo=UTC))
 
     result = next_date_from(
-        known, window_from=WINDOW_FROM, window_to=date(2026, 9, 30), now=NOW, fresh=True
+        known, window_from=WINDOW_FROM, window_to=date(2026, 9, 30), now=NOW, fresh=True, tail=()
     )
 
     assert result is None
@@ -124,7 +124,7 @@ def test_window_from_wins_over_older_increment() -> None:
     known = Coverage(last_point=date(2023, 1, 1), fetched_at=datetime(2026, 9, 1, tzinfo=UTC))
 
     result = next_date_from(
-        known, window_from=WINDOW_FROM, window_to=WINDOW_TO, now=NOW, fresh=False
+        known, window_from=WINDOW_FROM, window_to=WINDOW_TO, now=NOW, fresh=False, tail=()
     )
 
     assert result == WINDOW_FROM
@@ -309,6 +309,7 @@ async def test_second_campaign_does_not_buy_the_same_months_again(
         window_to=date(2026, 6, 1),
         now=NOW,
         fresh=True,
+        tail=(),
     ) == date(2026, 1, 1)
 
 
