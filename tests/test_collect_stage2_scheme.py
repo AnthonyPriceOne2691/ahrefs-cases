@@ -58,6 +58,7 @@ def _choose(spec, end: date, *, window: int = 2):
         max_history_months=24,
         mode="auto",
         today=SETTLED,
+        next_start=None,
     )
 
 

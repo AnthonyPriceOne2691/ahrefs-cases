@@ -21,10 +21,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from enum import StrEnum
 
 from ahrefs_cases.collect.endpoints import EndpointSpec
+from ahrefs_cases.collect.measurement import measured_end, month_end, shift_months
 from ahrefs_cases.config.ahrefs import CollectSchemeMode
 
 
@@ -50,10 +51,15 @@ class PointWindows:
     `baseline_months` — сколько месяцев брать ДО старта работ: сумма
     `windows.pre_start_baseline_months` (опция ТЗ «рост начался после старта»,
     по умолчанию выключена) и `AHREFS_HISTORY_LEAD_MONTHS`.
+
+    `after_end_months` — через сколько месяцев после конца работ стоит точка Б
+    (`windows.point_b_after_end_months`, Z75). Покупка обязана знать его так же,
+    как вердикт: иначе вердикт спросил бы месяцы, которых сбор не купил.
     """
 
     point_months: int = 0
     baseline_months: int = 0
+    after_end_months: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,41 +131,6 @@ class SchemeChoice:
         return min(self.units_full_history, self.units_two_points)
 
 
-def measured_end(period_end: date, today: date) -> date:
-    """Последний день, по который период можно мерить сегодня (Z65).
-
-    Конец периода из файла бывает позже дня прогона — кампания ещё идёт.
-    `date_to` в будущем Ahrefs не принимает (`400 bad 'date_to'`, прогон 10.11),
-    а текущий месяц отдаёт **неполным**: значение месяца при `date_to` внутри
-    него — на этот день, тот же обрез, что у окна на 1-е число (Z66). Поэтому
-    мерим по последнему полному месяцу до сегодняшнего дня, а не по сегодня.
-
-    Одна функция на смету, сбор и классификацию: разойдись они, смета купила бы
-    одно, а вердикт спросил бы другое.
-    """
-    return min(period_end, date(today.year, today.month, 1) - timedelta(days=1))
-
-
-def not_started(period_start: date, period_end: date, today: date) -> bool:
-    """Мерить нечего: ни одного полного месяца работ до сегодняшнего дня (M149).
-
-    Окно такого проекта перевернулось бы (`Window.__post_init__`, урок L26),
-    поэтому вопрос задаётся **до** выбора схемы, а не ловится исключением.
-    """
-    return period_start > measured_end(period_end, today)
-
-
-def not_started_reason(period_start: date, today: date) -> str:
-    """Почему мерить нечего — словами: работы впереди или идёт первый, ещё не полный месяц."""
-    start = f"{period_start:%d.%m.%Y}"
-    if period_start > today:
-        return f"работы ещё не начались: начало периода {start}"
-    return (
-        f"полного месяца работ ещё нет: начало периода {start}, мерить можно после "
-        f"{month_end(period_start):%d.%m.%Y}"
-    )
-
-
 def history_span(
     *,
     period_start: date,
@@ -167,6 +138,7 @@ def history_span(
     windows: PointWindows,
     max_history_months: int,
     today: date,
+    next_start: date | None,
 ) -> Window:
     """Весь отрезок, который проект вообще может купить по этому периоду.
 
@@ -176,11 +148,17 @@ def history_span(
     (`cache.share_twin_points`). Второй экземпляр этой арифметики разошёлся бы
     с первым на первой же правке глубины истории — и перенос начал бы отдавать
     месяцы за пределами периода, растягивая серию и создавая в ней дыры.
+
+    Кончается отрезок концом измерения (`measure`): со сдвигом точки Б — после
+    конца работ, с соседней кампанией — перед её стартом. `next_start` — без
+    умолчания (L107).
     """
-    end = measured_end(period_end, today)
-    floor = _shift_months(end, -max_history_months)
+    end = measured_end(
+        period_end, today, after_end_months=windows.after_end_months, next_start=next_start
+    )
+    floor = shift_months(end, -max_history_months)
     return Window(
-        date_from=max(_shift_months(period_start, -windows.baseline_months), floor),
+        date_from=max(shift_months(period_start, -windows.baseline_months), floor),
         date_to=end,
     )
 
@@ -194,6 +172,7 @@ def choose_scheme(
     max_history_months: int,
     mode: CollectSchemeMode,
     today: date,
+    next_start: date | None,
 ) -> SchemeChoice:
     """Как собирать один проект. Решение возвращается с обеими ценами и причиной.
 
@@ -222,9 +201,10 @@ def choose_scheme(
         windows=windows,
         max_history_months=max_history_months,
         today=today,
+        next_start=next_start,
     )
     end = full.date_to
-    floor = _shift_months(end, -max_history_months)
+    floor = shift_months(end, -max_history_months)
     lead_from = full.date_from
     purchased = max(windows.point_months, spec.rows_under_minimum())
     # Конец окна точки А считается от **двух** якорей: от старта работ (там его
@@ -238,15 +218,15 @@ def choose_scheme(
         date_to=min(
             month_end(
                 max(
-                    _shift_months(period_start, purchased - 1),
-                    _shift_months(lead_from, purchased - 1),
+                    shift_months(period_start, purchased - 1),
+                    shift_months(lead_from, purchased - 1),
                 )
             ),
             end,
         ),
     )
     point_b = Window(
-        date_from=max(_shift_months(end, -(purchased - 1)), floor),
+        date_from=max(shift_months(end, -(purchased - 1)), floor),
         date_to=end,
     )
 
@@ -403,16 +383,6 @@ def breakdown(
     )
 
 
-def month_end(day: date) -> date:
-    """Последнее число месяца, в котором лежит `day`.
-
-    Конец любого окна, кроме конца периода из файла, ставится сюда (Z66):
-    `date_to` на 1-е число Ahrefs читает как «месяц по его первый день» —
-    замер 26.10.2026, ключей на десятую часть меньше при той же цене.
-    """
-    return _shift_months(day, 1) - timedelta(days=1)
-
-
 def span_end(last_month: date, window_to: date | None) -> date:
     """Конец отрезка, вырезанного из окна: последнее число его месяца (Z66).
 
@@ -432,7 +402,7 @@ def months_of(window_from: date, window_to: date) -> list[date]:
     last = window_to.replace(day=1)
     while cursor <= last:
         months.append(cursor)
-        cursor = _shift_months(cursor, 1)
+        cursor = shift_months(cursor, 1)
     return months
 
 
@@ -448,20 +418,9 @@ def month_spans(months: Sequence[date]) -> list[tuple[date, date]]:
     spans: list[tuple[date, date]] = []
     start = previous = months[0]
     for month in months[1:]:
-        if month != _shift_months(previous, 1):
+        if month != shift_months(previous, 1):
             spans.append((start, previous))
             start = month
         previous = month
     spans.append((start, previous))
     return spans
-
-
-def _shift_months(anchor: date, months: int) -> date:
-    """Первое число месяца, сдвинутого на `months` от `anchor`.
-
-    Живёт здесь, а не в `plan.py`, потому что вся арифметика границ периода —
-    это правило предметной области («сколько истории нужно кейсу»), и второй её
-    экземпляр разошёлся бы с первым при правке окон.
-    """
-    total = anchor.year * 12 + (anchor.month - 1) + months
-    return date(total // 12, total % 12 + 1, 1)

@@ -13,7 +13,9 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
+from ahrefs_cases.classify.coverage import CoverageGap
 from ahrefs_cases.classify.points import Point
+from ahrefs_cases.collect.measurement import MeasuredEnd
 from ahrefs_cases.storage._enums import Group
 
 
@@ -71,13 +73,28 @@ class Decision:
 
 
 @dataclass(frozen=True, slots=True)
+class EndFacts:
+    """Где кончилось измерение и что его поставило — для справок вердикта (Z65, Z75).
+
+    Одной даты справке мало: «после конца работ прошёл 1 мес. из 3» и «следующая
+    кампания сайта началась …» — разные причины одного и того же конца, и человеку
+    делать с ними разное. Все поля — без умолчаний (L107).
+    """
+
+    measured: MeasuredEnd
+    period_end: date
+    after_end_months: int
+    next_start: date | None
+
+
+@dataclass(frozen=True, slots=True)
 class Evidence:
     """Чем считали вердикт: начало истории, границы периода и чего не хватило.
 
     Собрано в один объект не ради красоты: у `decide` стало девять аргументов, и
     гейт сложности прав — это не список параметров, а описание одного предмета.
-    Все четыре поля отвечают на один вопрос — «насколько полны данные, по
-    которым посчитан вердикт», и меняются вместе.
+    Все поля отвечают на один вопрос — «насколько полны данные, по которым
+    посчитан вердикт», и меняются вместе.
 
     Пустое `Evidence()` — законный случай: правила проверяются и на голых
     дельтах, без сведений о покрытии.
@@ -86,9 +103,9 @@ class Evidence:
     point_a: Point | None = None
     history_starts_at: date | None = None
     period_start: date | None = None
-    unbought: str = ""
-    """Месяцы, которых версия порогов просит, а никто не покупал."""
-    measured_until: date | None = None
-    """Конец периода позже последнего полного месяца — по какой день посчитано (Z65)."""
+    gap: CoverageGap | None = None
+    """Месяцы, которых версия порогов просит, а никто не покупал (`classify/coverage.py`)."""
+    end: EndFacts | None = None
+    """Конец измерения — по какой день посчитано и почему не по концу работ (Z65, Z75)."""
     waiting: str = ""
-    """Мерить ещё нечего — почему, словами журнала прогона (`scheme.not_started_reason`)."""
+    """Мерить ещё нечего — почему, словами журнала прогона (`measurement.not_started_reason`)."""

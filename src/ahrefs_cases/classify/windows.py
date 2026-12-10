@@ -34,4 +34,5 @@ async def point_windows(session: AsyncSession) -> PointWindows:
     return PointWindows(
         point_months=max(windows.point_a_months, windows.point_b_months),
         baseline_months=windows.pre_start_baseline_months,
+        after_end_months=windows.point_b_after_end_months,
     )

@@ -516,7 +516,7 @@ def test_metric_bought_after_the_verdict_is_not_a_mismatch() -> None:
         Metric.ORG_COST: dict.fromkeys(LAST_HALF, 600.0),
     }
 
-    assert numbers_mismatch(_project(), verdict, series, Windows()) is None
+    assert numbers_mismatch(_project(), verdict, series, Windows(), next_start=None) is None
     assert stale_subjects(verdict, series) == (Metric.ORG_COST.value,)
 
 
@@ -531,7 +531,9 @@ def test_period_moved_after_the_verdict_stops_the_case() -> None:
     verdict = _verdict_view({"org_traffic": 1000.0}, {"org_traffic": 2000.0})
     moved = _project(period_start=date(2025, 3, 1))
 
-    reason = numbers_mismatch(moved, verdict, {Metric.ORG_TRAFFIC: MATCHING_SERIES}, Windows())
+    reason = numbers_mismatch(
+        moved, verdict, {Metric.ORG_TRAFFIC: MATCHING_SERIES}, Windows(), next_start=None
+    )
 
     assert reason is not None
     assert "точка А" in reason and "2025-03" in reason

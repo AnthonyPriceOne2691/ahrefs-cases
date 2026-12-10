@@ -1,0 +1,33 @@
+# Active delivery status
+
+- **slug:** dr-points
+- **stack:** delivery@2.00, cqg@2.55, okf@1.19
+- **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
+- **class:** S
+- **kind:** feature
+- **repro_test:** tests/test_dr_points.py (M194–M202; экран карточки — web/src/pages/__tests__/card-comparison.test.tsx)
+- **diagnosis:** n/a reason=причина названа кодом: рост любой метрики печатает `cases.format.percent(change.pct)`, а правило «двух из трёх» считает прирост DR пунктами (`Supporting.dr_growth_abs_min`, Z71); решено: пункты и для кейса
+- **phase:** verify
+- **builder:** agent:claude
+- **verifier:** human:anthony
+- **human_ok_spec:** n/a reason=класс S (§2.2): mini-spec в tasks.md; примеры M194–M202 всё равно подписаны — at=2026-12-09T11:49 by=human:anthony, текст на коммитах `63d009d` (M194–M201) и `b71cdee` (M202), после кода и до слияния; слово владельца — в чате сессии агента
+- **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
+- **shape-oracles:** cqg-deployed
+- **behavior-oracles:** tests-present
+- **artifact_oracle:** tests/test_dr_points.py reason=таблица, плитка, текст кейса, лист брифа и подсветка в базе — DR пунктами (M194–M199); строки таблицы карточки печатает сервер (M200), 0 → 0 — «—» (M201); консольный предпросмотр — та же строка, что лист (M202); экран — `web/src/pages/__tests__/card-comparison.test.tsx`; стенд — карточка и PDF кейса с DR в Chrome
+- **ci-oracles:** tooling
+- **worktree:** .claude/worktrees/run-1011-fixes reason=ветка `dr-points` от `main` (`686940e`) в том же дереве; основная копия остаётся на `main`
+- **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
+- **blockers:** none
+- **new_dependency:** none
+- **runtime_paths:** none reason=Ahrefs не вызывается: меняется только печать роста DR
+- **irreversible_surfaces:** none reason=схема базы не меняется; подсветка пишется строкой при сборке кейса — откат кода возвращает проценты в следующих сборках
+- **model_surface:** n/a reason=модель не вызывается
+- **rule_enforcers:** n/a reason=model_surface не объявлена
+- **canon_drift_waiver:** no
+- **baseline_growth_waiver:** no
+- **waivers:** none
+- **observability:** 1
+- **observe_signal:** на проде после выкатки и пересборки: строка DR в PDF кейса и в «кейсы.csv» — «+N пунктов», процента у DR нет; карточка показывает те же пункты, что PDF
+- **observe_until:** 2026-12-24
+- **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4

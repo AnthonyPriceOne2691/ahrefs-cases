@@ -24,7 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from ahrefs_cases import config
-from ahrefs_cases.collect.scheme import PointWindows, history_span, not_started
+from ahrefs_cases.collect.measurement import not_started
+from ahrefs_cases.collect.scheme import PointWindows, history_span
 from ahrefs_cases.storage._enums import CASE_OUTCOMES, Metric, MetricSource, RunItemOutcome
 from ahrefs_cases.storage.geo import ahrefs_country
 from ahrefs_cases.storage.models.metric_point import MetricPoint
@@ -50,6 +51,33 @@ class Coverage:
     @property
     def is_empty(self) -> bool:
         return self.last_point is None
+
+
+async def next_campaign_start(session: AsyncSession, project: Project) -> date | None:
+    """Начало следующей кампании того же сайта: там кончается измерение этой (M211).
+
+    Ключ — тот же, что у переноса между кампаниями: домен, режим подсчёта и
+    страна (Z15, Z53). Берётся **самое раннее** начало среди кампаний, начавшихся
+    позже этой: месяцы после него мерили бы уже её работу, и обе кампании
+    показали бы один и тот же рост. Ответ не зависит от порядка строк (L218).
+
+    Спрашивают все, кто считает конец измерения (`scheme.measure`): план сбора,
+    перенос между кампаниями, вердикт и сверка кейса — иначе купили бы одно, а
+    мерили другое.
+    """
+    stmt = select(Project.period_start, Project.geo).where(
+        Project.domain == project.domain,
+        Project.target_mode == project.target_mode,
+        Project.id != project.id,
+        Project.period_start > project.period_start,
+    )
+    country = ahrefs_country(project.geo)
+    starts = [
+        start
+        for start, geo in (await session.execute(stmt)).all()
+        if ahrefs_country(geo) == country
+    ]
+    return min(starts, default=None)
 
 
 async def share_twin_points(
@@ -94,6 +122,7 @@ async def share_twin_points(
             windows=windows,
             max_history_months=config.ahrefs.max_history_months,
             today=today,
+            next_start=await next_campaign_start(session, project),
         )
         twins = (
             select(Project.id)

@@ -69,6 +69,7 @@ def _choose(
         max_history_months=depth,
         mode=mode,
         today=SETTLED,
+        next_start=None,
     )
 
 

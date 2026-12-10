@@ -285,7 +285,11 @@ def test_hole_inside_history_is_not_a_coverage_gap() -> None:
     months = [date(2025, 1, 1), date(2025, 2, 1), date(2025, 11, 1), date(2025, 12, 1)]
 
     gap = coverage_module.gap(
-        months, period_start=PERIOD_START, period_end=PERIOD_END, windows=windows
+        months,
+        period_start=PERIOD_START,
+        period_end=PERIOD_END,
+        measured_end=PERIOD_END,
+        windows=windows,
     )
 
     assert gap.is_empty

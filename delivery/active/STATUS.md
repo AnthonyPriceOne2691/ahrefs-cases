@@ -1,33 +1,33 @@
 # Active delivery status
 
-- **slug:** dr-points
+- **slug:** point-b-after-end
 - **stack:** delivery@2.00, cqg@2.55, okf@1.19
 - **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
-- **class:** S
+- **class:** M
 - **kind:** feature
-- **repro_test:** tests/test_dr_points.py (M194–M202; экран карточки — web/src/pages/__tests__/card-comparison.test.tsx)
-- **diagnosis:** n/a reason=причина названа кодом: рост любой метрики печатает `cases.format.percent(change.pct)`, а правило «двух из трёх» считает прирост DR пунктами (`Supporting.dr_growth_abs_min`, Z71); решено: пункты и для кейса
+- **repro_test:** tests/test_point_b_after_end.py (M203–M211)
+- **diagnosis:** n/a reason=причина названа кодом: точка Б стоит на `scheme.measured_end` — меньшем из конца периода и последнего полного месяца; решено мерить эффект и после конца кампании, через 3 месяца
 - **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
-- **human_ok_spec:** n/a reason=класс S (§2.2): mini-spec в tasks.md; примеры M194–M202 всё равно подписаны — at=2026-12-09T11:49 by=human:anthony, текст на коммитах `63d009d` (M194–M201) и `b71cdee` (M202), после кода и до слияния; слово владельца — в чате сессии агента
+- **human_ok_spec:** yes at=2026-12-10T11:28 by=human:anthony reason=примеры M203–M211 подписаны в тексте спеки на коммите `c3e3411`, после кода и до слияния; слово владельца — в чате сессии агента; M212–M215 подписываются со следующей поставкой; M205 и M211 — вариант «а» (вопрос открыт)
 - **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
-- **artifact_oracle:** tests/test_dr_points.py reason=таблица, плитка, текст кейса, лист брифа и подсветка в базе — DR пунктами (M194–M199); строки таблицы карточки печатает сервер (M200), 0 → 0 — «—» (M201); консольный предпросмотр — та же строка, что лист (M202); экран — `web/src/pages/__tests__/card-comparison.test.tsx`; стенд — карточка и PDF кейса с DR в Chrome
+- **artifact_oracle:** tests/test_point_b_after_end.py reason=конец измерения, точка Б и справки вердикта (M203–M207, M210, M211), смета и докупка хвоста (M208, M209); стенд — версия порогов со сдвигом на фикстурах: смета, сбор, вердикт и справки на карточке
 - **ci-oracles:** tooling
-- **worktree:** .claude/worktrees/run-1011-fixes reason=ветка `dr-points` от `main` (`686940e`) в том же дереве; основная копия остаётся на `main`
+- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `point-b-after-end` поверх `dr-points` в том же дереве; основная копия остаётся на `main`
 - **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
 - **blockers:** none
 - **new_dependency:** none
-- **runtime_paths:** none reason=Ahrefs не вызывается: меняется только печать роста DR
-- **irreversible_surfaces:** none reason=схема базы не меняется; подсветка пишется строкой при сборке кейса — откат кода возвращает проценты в следующих сборках
+- **runtime_paths:** none reason=новых сетевых путей нет: те же запросы Ahrefs с другими границами окна; в разработке — fixture-провайдер, живой сбор — после сметы и согласования докупки
+- **irreversible_surfaces:** none reason=схема базы не меняется; поле — в JSON версии порогов, версии без поля считают как до поставки. Версию с полем старый код не разберёт (`extra="forbid"`): откат кода после такой версии — вместе с активацией версии без поля
 - **model_surface:** n/a reason=модель не вызывается
 - **rule_enforcers:** n/a reason=model_surface не объявлена
 - **canon_drift_waiver:** no
 - **baseline_growth_waiver:** no
 - **waivers:** none
 - **observability:** 1
-- **observe_signal:** на проде после выкатки и пересборки: строка DR в PDF кейса и в «кейсы.csv» — «+N пунктов», процента у DR нет; карточка показывает те же пункты, что PDF
-- **observe_until:** 2026-12-24
+- **observe_signal:** на проде после версии порогов со сдвигом и докупки: точка Б вердикта у проектов, кончившихся раньше чем за 3 мес. до прогона, — через 3 мес. после конца работ; причина «не куплены месяцы … точка Б» уходит после сбора; смета докупки на шаге 1 — около 50 units на домен
+- **observe_until:** 2026-12-31
 - **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4

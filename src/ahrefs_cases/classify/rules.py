@@ -15,8 +15,10 @@ from datetime import date
 from types import MappingProxyType
 from typing import NamedTuple
 
+from ahrefs_cases.classify.coverage import CoverageGap
 from ahrefs_cases.classify.decision import Decision, Evidence, Reason
 from ahrefs_cases.classify.deltas import Delta, Deltas
+from ahrefs_cases.classify.end_notes import end_notes
 from ahrefs_cases.classify.points import Point
 from ahrefs_cases.classify.thresholds import GroupRule, Thresholds, TrafficRule, Windows
 from ahrefs_cases.storage._enums import Group, Metric
@@ -70,15 +72,16 @@ def decide(
     """
     facts = evidence or Evidence()
     blockers = _eligibility(deltas, point_b, months_after_start, max_gap_months, thresholds)
-    short_windows = _short_windows(facts.point_a, point_b, thresholds.windows)
-    if facts.unbought:
+    short_windows = _short_windows(facts.point_a, point_b, thresholds.windows, facts.gap)
+    unbought = facts.gap.describe() if facts.gap is not None else ""
+    if unbought:
         blockers.append(
             Reason(
                 subject="unbought_months",
                 fact=None,
                 threshold=None,
                 passed=False,
-                note=f"не куплены месяцы, которые просит версия порогов — {facts.unbought}",
+                note=f"не куплены месяцы, которые просит версия порогов — {unbought}",
             )
         )
     truncated = [
@@ -87,7 +90,7 @@ def decide(
             facts.period_start,
             facts.point_a.at if facts.point_a is not None else None,
         ),
-        *_period_ongoing(facts.measured_until, facts.waiting),
+        *end_notes(facts.end, facts.waiting),
         *short_windows,
     ]
     if blockers:
@@ -111,7 +114,9 @@ def decide(
     return _decided(Group.POOR, [*good_reasons, *medium_reasons, *truncated], deltas, thresholds)
 
 
-def _short_windows(point_a: Point | None, point_b: Point, windows: Windows) -> list[Reason]:
+def _short_windows(
+    point_a: Point | None, point_b: Point, windows: Windows, gap: CoverageGap | None
+) -> list[Reason]:
     """Точка посчитана не по всему окну — сказать, по скольким месяцам.
 
     Отсутствующий месяц окна не обнуляет точку, а просто не участвует в среднем
@@ -125,12 +130,18 @@ def _short_windows(point_a: Point | None, point_b: Point, windows: Windows) -> l
     оказалось, что сказать об усечённом окне больше некому:
     `_truncated_history` молчит при отставании в один месяц, а окно точки как
     раз два. Запись справочная — группу она не меняет.
+
+    Точку, в окне которой есть непокупленные месяцы, справка обходит: «нет в
+    данных Ahrefs» было бы о них неправдой, а сказано о них уже блокером
+    `unbought_months` — докупить (Z75: вердикт после сбора, но до докупки хвоста).
     """
     reasons: list[Reason] = []
-    for point, asked, name in (
-        (point_a, windows.point_a_months, "point_a_months_used"),
-        (point_b, windows.point_b_months, "point_b_months_used"),
+    for point, asked, name, unbought in (
+        (point_a, windows.point_a_months, "point_a_months_used", gap.point_a if gap else ()),
+        (point_b, windows.point_b_months, "point_b_months_used", gap.point_b if gap else ()),
     ):
+        if unbought:
+            continue
         if point is None or asked <= 0 or point.months_used >= asked or point.months_used == 0:
             continue
         reasons.append(
@@ -185,32 +196,6 @@ def _truncated_history(
                 "история начинается позже старта работ: точка А посчитана не от начала "
                 "периода, и «рост А → Б» описывает не весь срок работ"
             ),
-            decisive=False,
-        )
-    ]
-
-
-def _period_ongoing(measured_until: date | None, waiting: str = "") -> list[Reason]:
-    """Период работ ещё идёт — посчитано не по его концу, а по последнему полному месяцу.
-
-    Справкой, а не блокером: вердикт по уже прошедшей части законен, но читатель
-    кейса обязан знать, что «Б» — не конец работ (Z65, прогон 10.11). Мерить ещё
-    нечего — «посчитано по» назвало бы день раньше старта: справка говорит причину
-    теми же словами, что журнал прогона (стенд 02.12).
-    """
-    if waiting:
-        note = waiting
-    elif measured_until is not None:
-        note = f"период работ ещё идёт: посчитано по {measured_until:%d.%m.%Y}"
-    else:
-        return []
-    return [
-        Reason(
-            subject="period_ongoing",
-            fact=None,
-            threshold=None,
-            passed=False,
-            note=note,
             decisive=False,
         )
     ]

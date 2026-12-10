@@ -23,7 +23,6 @@ import logging
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-from math import isclose
 from typing import Any
 
 from sqlalchemy import select
@@ -44,8 +43,8 @@ from ahrefs_cases.cases.model import (
     Change,
     Period,
 )
+from ahrefs_cases.cases.numbers_check import numbers_mismatch
 from ahrefs_cases.cases.screens import load_screens
-from ahrefs_cases.classify import points as points_module
 from ahrefs_cases.classify import verdicts as verdicts_module
 from ahrefs_cases.classify.deltas import between
 from ahrefs_cases.classify.points import KW_TOP10, Point, window_from
@@ -53,6 +52,7 @@ from ahrefs_cases.classify.recalc import ruleset_by_version
 from ahrefs_cases.classify.rulesets import active_ruleset, thresholds_of
 from ahrefs_cases.classify.series import MetricSeries, bought_countries, load_series
 from ahrefs_cases.classify.thresholds import Windows
+from ahrefs_cases.collect.cache import next_campaign_start
 from ahrefs_cases.collect.run_journal import failure_reason
 from ahrefs_cases.intake.normalize import to_unicode
 from ahrefs_cases.storage._enums import Group, Metric, MetricSource, TargetMode
@@ -237,64 +237,6 @@ def stale_subjects(verdict: VerdictView, series: MetricSeries) -> tuple[str, ...
     )
 
 
-_SAME_NUMBER = 1e-6
-"""Насколько два числа считаются одним. Точка — среднее по тем же месяцам тем
-же кодом, поэтому расхождение здесь либо нулевое, либо крупное: допуск нужен
-только на то, что число съездило через JSONB и обратно."""
-
-
-def numbers_mismatch(
-    project: Project, verdict: VerdictView, series: MetricSeries, windows: Windows
-) -> str | None:
-    """Чем числа вердикта разошлись с рядами, которые показывают рядом с ними.
-
-    Кейс уходит клиенту, и число в его таблице обязано быть сверено с данными
-    механикой, а не совпадать по договорённости. Сверка **считает точки заново
-    тем же кодом** (`classify.points`) по окнам той версии порогов, которой
-    вынесен вердикт: вторая формула границ разошлась бы с первой на ближайшей
-    правке окон, и кейс начал бы отказываться на ровном месте.
-
-    Что сверяется: метрики, которые в вердикте **есть**. Купленная после
-    решения метрика расхождением не считается — у неё свой канал
-    (`stale_subjects`, урок L41), и молчать о ней нельзя ровно так же.
-
-    `None` — числа сходятся. Строка — готовое объяснение человеку.
-
-    Границы точек — то же правило, что у вердикта: `points.verdict_points` (Z65, Z67).
-    """
-    day = verdict.decided_on or date.max  # без дня — по концу периода, как до Z65
-    fresh_a, fresh_b = points_module.verdict_points(
-        series, project.period_start, project.period_end, windows, today=day
-    )
-    for name, stored, fresh in (("А", verdict.point_a, fresh_a), ("Б", verdict.point_b, fresh_b)):
-        if stored.at != fresh.at:
-            return (
-                f"точка {name} вердикта стоит на {stored.at:%Y-%m}, "
-                f"а период работ и ряды ставят её на {fresh.at:%Y-%m}"
-            )
-        diverged = _diverged(stored, fresh)
-        if diverged:
-            return f"точка {name} не сходится с рядом: {'; '.join(diverged)}"
-    return None
-
-
-def _diverged(stored: Point, fresh: Point) -> list[str]:
-    """Метрики, чьё число вердикта не воспроизводится по серии, — с обоими числами.
-
-    Оба числа названы, потому что действие человека зависит от их порядка:
-    «1 058 129 против 35 394» — это разные источники, а «60 101 против 60 400»
-    — докупленный в окно месяц.
-    """
-    lines = []
-    for metric, value in sorted(stored.values.items(), key=lambda item: item[0].value):
-        now = fresh.values.get(metric)
-        if now is not None and isclose(value, now, rel_tol=_SAME_NUMBER):
-            continue
-        shown = "в ряду нет" if now is None else f"{now:,.0f}".replace(",", " ")
-        lines.append(f"{metric.value} {value:,.0f}".replace(",", " ") + f" против {shown}")
-    return lines
-
-
 def chart_series(series: MetricSeries) -> tuple[CaseSeries, ...]:
     """Месячные ряды под кривые — только те метрики, что покупали.
 
@@ -427,7 +369,8 @@ async def _attempt(
 
     series = await load_series(session, project.id, source)
     view = VerdictView.of(verdict, version)
-    diverged = numbers_mismatch(project, view, series, windows)
+    next_start = await next_campaign_start(session, project)
+    diverged = numbers_mismatch(project, view, series, windows, next_start=next_start)
     if diverged is not None:
         return _mismatch(project, diverged, rows=verdict.source)
 

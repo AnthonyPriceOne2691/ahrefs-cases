@@ -17,10 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ahrefs_cases.classify import coverage as coverage_module
 from ahrefs_cases.classify import points as points_module
 from ahrefs_cases.classify import series as series_module
+from ahrefs_cases.classify.decision import EndFacts
 from ahrefs_cases.classify.deltas import between
 from ahrefs_cases.classify.rules import Decision, Evidence, decide
 from ahrefs_cases.classify.rulesets import active_ruleset, thresholds_of
-from ahrefs_cases.collect.scheme import measured_end, not_started, not_started_reason
+from ahrefs_cases.collect.cache import next_campaign_start
+from ahrefs_cases.collect.measurement import measure, not_started, not_started_reason
 from ahrefs_cases.storage._enums import Group, Metric, MetricSource, ProjectStatus
 from ahrefs_cases.storage.models.project import Project
 from ahrefs_cases.storage.models.ruleset import Ruleset
@@ -87,25 +89,37 @@ async def compute_verdict(
     предпросмотр себе позволяет — прочитать, чтобы показать.
 
     `today` — обязательным словом (L107): конец измерения — то же правило, что у
-    сбора (`scheme.measured_end`), и без даты его не посчитать.
+    сбора (`measurement.measure`), и без даты его не посчитать. Сдвиг точки Б —
+    из версии порогов, следующая кампания сайта — из базы (Z75): сбор и вердикт
+    спрашивают её одним запросом (`cache.next_campaign_start`).
     """
     thresholds = thresholds_of(ruleset)
+    windows = thresholds.windows
     series = await series_module.load_series(session, project.id, source)
 
-    end = measured_end(project.period_end, today)
+    next_start = await next_campaign_start(session, project)
+    after_end = windows.point_b_after_end_months
+    end = measure(project.period_end, today, after_end_months=after_end, next_start=next_start)
     months = series_module.months_covered(series, Metric.ORG_TRAFFIC)
     point_a, point_b = points_module.verdict_points(
-        series, project.period_start, project.period_end, thresholds.windows, today=today
+        series,
+        project.period_start,
+        project.period_end,
+        windows,
+        today=today,
+        next_start=next_start,
     )
     # Месяцы после старта — до конца измерения: неполный текущий месяц, купленный
-    # до правки Z65, в пригодность не идёт, как не идёт и в точку Б.
-    after_start = [month for month in months if project.period_start <= month <= end]
+    # до правки Z65, в пригодность не идёт, как не идёт и в точку Б; месяцы после
+    # конца работ, которые просит сдвиг, — идут (M207).
+    after_start = [month for month in months if project.period_start <= month <= end.at]
 
     gap = coverage_module.gap(
         months,
         period_start=project.period_start,
-        period_end=end,
-        windows=thresholds.windows,
+        period_end=project.period_end,
+        measured_end=end.at,
+        windows=windows,
     )
     decision = decide(
         between(point_a, point_b),
@@ -117,8 +131,13 @@ async def compute_verdict(
             point_a=point_a,
             history_starts_at=months[0] if months else None,
             period_start=project.period_start,
-            unbought=gap.describe(),
-            measured_until=end if end < project.period_end else None,
+            gap=gap,
+            end=EndFacts(
+                measured=end,
+                period_end=project.period_end,
+                after_end_months=after_end,
+                next_start=next_start,
+            ),
             waiting=not_started_reason(project.period_start, today)
             if not_started(project.period_start, project.period_end, today)
             else "",
@@ -245,7 +264,7 @@ async def store(
             "point_b": stmt.excluded.point_b,
             "source": stmt.excluded.source,
             # День пересчёта, а не первого решения: по нему сверка кейса
-            # восстанавливает конец измерения (`scheme.measured_end`, Z65).
+            # восстанавливает конец измерения (`measurement.measured_end`, Z65).
             "decided_at": func.now(),
         },
     )
