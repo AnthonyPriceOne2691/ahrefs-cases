@@ -432,7 +432,7 @@ async def test_hundred_domains_do_not_fit_customer_budget(
     assert report.status == RunStatus.FAILED.value
     assert report.requests_made == 0
     assert "не хватает units" in report.error
-    assert report.units_estimated == ..., "E8+E9: одно поле и запас по потребности"
+    assert report.units_estimated > 10_000, "E8+E9: смета больше остатка — отказ до первого запроса"
 
 
 async def test_scheme_auto_halves_the_estimate_and_says_so(

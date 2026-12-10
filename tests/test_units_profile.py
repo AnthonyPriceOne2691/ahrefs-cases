@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import MappingProxyType, ModuleType
@@ -27,7 +28,17 @@ from ahrefs_cases.config.ahrefs import AhrefsSettings
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "units_profile.py"
 _DOC = Path(__file__).resolve().parents[1] / "docs" / "UNITS_OPTIMIZATION.md"
 
-_TZ_PROFILE = {"projects": ..., "candidates": ..., "cases": ..., "months": ...}
+_LOCAL = Path(__file__).resolve().parents[1] / "config" / "tz_profile.local.json"
+"""Профиль ТЗ, смета по нему и таблица документа — числа заказчика: только на этой машине, вне git
+(вариант D, как пороги заказчика у golden). Нет файла — модуль пропускается с причиной."""
+_LOCAL_DATA = json.loads(_LOCAL.read_text(encoding="utf-8")) if _LOCAL.exists() else {}
+_TZ_PROFILE: dict[str, int] = _LOCAL_DATA.get("profile", {})
+_EXPECTED: dict[str, int] = _LOCAL_DATA.get("expected", {})
+
+pytestmark = pytest.mark.skipif(
+    not _LOCAL.exists(),
+    reason="профиля ТЗ нет на этой машине (вариант D) — числа заказчика вне git",
+)
 
 
 def _module() -> ModuleType:
@@ -63,8 +74,8 @@ def test_the_run_by_the_sheet_costs_what_we_tell_the_customer() -> None:
     """
     total = _total(**_TZ_PROFILE)
 
-    assert total == ...
-    assert round(total / _TZ_PROFILE["projects"]) == 300
+    assert total == _EXPECTED["total"]
+    assert round(total / _TZ_PROFILE["projects"]) == _EXPECTED["per_domain"]
 
 
 def test_first_run_with_the_reserve_fits_the_limit_we_ask_for() -> None:
@@ -78,7 +89,7 @@ def test_first_run_with_the_reserve_fits_the_limit_we_ask_for() -> None:
     действующий. Прежний грубый счёт довёл до красного DR на шаге 2 (M178):
     смета с запасом 1 000 выше бюджета.
     """
-    limit = ...
+    limit = _EXPECTED["limit"]
     reserve = AhrefsSettings(_env_file=None).units_min_left
     total = _total(**_TZ_PROFILE)
 
@@ -91,16 +102,16 @@ def test_first_run_with_the_reserve_fits_the_limit_we_ask_for() -> None:
 def test_documents_carry_the_number_the_model_computes() -> None:
     """E2: таблица в документе совпадает с расчётом посимвольно.
 
-    Если не совпало — не правь тест: запусти
-    `python3 scripts/units_profile.py --write` и перечитай текст вокруг
-    таблицы, числа в нём тоже могли устареть.
+    Таблица с числами профиля живёт в локальном файле профиля (`doc_table`), а не в
+    публичном документе. Если не совпало — не правь тест: пересчитай таблицу
+    `scripts/units_profile.py` с параметрами профиля и перечитай текст вокруг неё.
     """
     lines = units_profile.profile(**_TZ_PROFILE)
     expected = units_profile.render(
         lines, projects=_TZ_PROFILE["projects"], months=_TZ_PROFILE["months"]
     )
 
-    assert units_profile.table_in(_DOC) == expected
+    assert _LOCAL_DATA["doc_table"] == expected
 
 
 def test_a_pricier_endpoint_turns_the_oracle_red(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -116,7 +127,7 @@ def test_a_pricier_endpoint_turns_the_oracle_red(monkeypatch: pytest.MonkeyPatch
         endpoints, "FIELD_PRICES", MappingProxyType({**endpoints.FIELD_PRICES, "org_traffic": 20})
     )
 
-    assert _total(**_TZ_PROFILE) != ...
+    assert _total(**_TZ_PROFILE) != _EXPECTED["pricier_not"]
 
 
 def test_short_period_is_bought_whole_and_long_one_by_points() -> None:
@@ -153,7 +164,7 @@ def test_points_everywhere_is_the_cheaper_route_and_we_know_its_price() -> None:
     accepted = _total(**_TZ_PROFILE)
     points_everywhere = _total(**_TZ_PROFILE, stage1_mode="auto")
 
-    assert accepted - points_everywhere == ...
+    assert accepted - points_everywhere == _EXPECTED["points_saving"]
 
 
 def test_point_b_after_the_works_costs_a_tail() -> None:
@@ -170,7 +181,12 @@ def test_point_b_after_the_works_costs_a_tail() -> None:
     for line in lines:
         per_stage[line.stage] += line.per_project
 
-    assert (shifted, round(shifted / _TZ_PROFILE["projects"])) == (..., ...)
-    assert sum(line.units for line in lines) == ...
+    assert (shifted, round(shifted / _TZ_PROFILE["projects"])) == (
+        _EXPECTED["shifted"],
+        _EXPECTED["shifted_per_domain"],
+    )
+    assert sum(line.units for line in lines) == _EXPECTED["top_up"]
     assert list(per_stage.values()) == [50, 150, 100]
-    assert _total(**_TZ_PROFILE, after_end_months=0) == ..., "без сдвига — как было"
+    assert _total(**_TZ_PROFILE, after_end_months=0) == _EXPECTED["no_shift"], (
+        "без сдвига — как было"
+    )
