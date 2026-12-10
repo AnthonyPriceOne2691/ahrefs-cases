@@ -162,9 +162,9 @@ M211	assert _notes(later, "period_ongoing") == ["период работ ещё 
 M211	assert numbers_mismatch(project, view, series, windows, next_start=date(2026, 7, 1)) is None
 M211	assert moved is not None and "2026-08" in moved, "без соседа точка Б уехала бы на август"
 Z75	assert (shifted, round(shifted / _TZ_PROFILE["projects"])) == (…, …)  # числа профиля в отчёте опущены
-Z75	assert sum(line.units for line in lines) == ...
+Z75	assert sum(line.units for line in lines) == …  # числа профиля в отчёте опущены
 Z75	assert list(per_stage.values()) == [50, 150, 100]
-Z75	assert _total(**_TZ_PROFILE, after_end_months=0) == ..., "без сдвига — как было"
+Z75	assert _total(**_TZ_PROFILE, after_end_months=0) == …, "без сдвига — как было"  # числа профиля в отчёте опущены
 ```
 
 Привязаны к примерам: **M203 M204 M205 M206 M207 M208 M209 M210 M211 Z75**. Остальные 7 — нет.
