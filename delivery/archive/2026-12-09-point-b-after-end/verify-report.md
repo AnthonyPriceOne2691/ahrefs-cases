@@ -13,7 +13,7 @@ Verifier: human:anthony
 | Покрытие изменённого кода | `check_diff_coverage.sh`, порог 70 %, отчёт привязан к `24ad24e` | 94,5–100 % по 14 изменённым файлам `src/`: `thresholds.py` 94,5, `collect/cache.py` и `scheme.py` 96,2, `coverage.py` 96,4, `measurement.py` 97,4, `rules.py` 99,2, прочие 100 |
 | Мутационный гейт | `check_mutation_gate.sh` | не запускался: объявлен неприменимым (`scripts/lint/not-applicable.json`, решение 07.10.2026 — сбор статистики mutmut дольше бюджета 300 с) |
 | Статика | pre-commit на `24ad24e`: ruff, формат, mypy strict, длина файлов, сложность, слои (import-linter и dependency-cruiser), jscpd, OKF (формат и синхронизация), секреты | чисто. Сложность поймала `end_notes` (7 return при пределе 6) — вынесен `_after_end` до коммита |
-| Смета | `scripts/units_profile.py --after-end-months 3` | профиль ТЗ: N units на профиль, N на домен (без сдвига — N); докупка у собранных — 50 на проект, 150 на кандидата, 100 на кейс, по профилю ТЗ N (тест `test_point_b_after_the_works_costs_a_tail`) |
+| Смета | `scripts/units_profile.py --after-end-months 3` | смета профиля со сдвигом и без посчитана скриптом; докупка у собранных — по минимуму запроса на шаг (тест `test_point_b_after_the_works_costs_a_tail`) |
 | Проверка поставки | `delivery_check.py --diff-base origin/main` | 0 ошибок, 0 предупреждений — после подписи 10.12.2026 11:28; до неё было 2 предупреждения: примеры и утверждения не подписаны (`human_ok_spec`, `asserts_reviewed_by`); объём — 767 строк нетто из 800, 24 файла из 25 |
 
 ## Исполнение
@@ -67,8 +67,8 @@ Vite на 127.0.0.1:5180, карточки — headless Chrome по CDP. Пят�
 больше не называются «нет в данных Ahrefs»: внутри периода работ отсутствующий месяц — дыра Ahrefs, как было, вне
 его — «не куплено».
 
-**Деньги.** Поставка сама units не тратит. Версия со сдвигом добавит к шагу 1 хвост: по профилю ТЗ N units на
-домен вместо 300, докупка у собранных проектов — по смете до траты. Версию со сдвигом ставят на калибровке, и не
+**Деньги.** Поставка сама units не тратит. Версия со сдвигом добавит к шагу 1 хвост: смета — `scripts/units_profile.py`,
+докупка у собранных проектов — по смете до траты. Версию со сдвигом ставят на калибровке, и не
 раньше поставки показа в кейсе (`point-b-case`).
 
 **Безопасность.** Новых путей API и прав нет. Поле приходит той же записью версии (`POST /api/rulesets`), разбор —
@@ -161,7 +161,7 @@ M211	assert _notes(later, "period_ongoing") == ["период работ ещё 
 -	assert (reason.fact, reason.threshold, reason.passed) == (went, 3.0, False)
 M211	assert numbers_mismatch(project, view, series, windows, next_start=date(2026, 7, 1)) is None
 M211	assert moved is not None and "2026-08" in moved, "без соседа точка Б уехала бы на август"
-Z75	assert (shifted, round(shifted / _TZ_PROFILE["projects"])) == (..., ...)
+Z75	assert (shifted, round(shifted / _TZ_PROFILE["projects"])) == (…, …)  # числа профиля в отчёте опущены
 Z75	assert sum(line.units for line in lines) == ...
 Z75	assert list(per_stage.values()) == [50, 150, 100]
 Z75	assert _total(**_TZ_PROFILE, after_end_months=0) == ..., "без сдвига — как было"

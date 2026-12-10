@@ -6,7 +6,7 @@
 - **class:** M
 - **kind:** feature
 - **repro_test:** tests/test_point_b_after_end.py (M203–M211)
-- **diagnosis:** n/a reason=причина названа кодом: точка Б стоит на `scheme.measured_end` — меньшем из конца периода и последнего полного месяца; решено мерить эффект и после конца кампании, через 3 месяца
+- **diagnosis:** n/a reason=причина названа кодом: точка Б стоит на `scheme.measured_end` — меньшем из конца периода и последнего полного месяца; эффект решено мерить и после конца кампании
 - **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
