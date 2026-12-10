@@ -175,7 +175,7 @@ async def test_estimate_for_thirty_candidates(db_session: AsyncSession) -> None:
     breakdown = plan.scheme_breakdown()
 
     assert plan.estimated_units() == 7_500
-    assert breakdown.units_if_history == ...
+    assert breakdown.units_if_history - breakdown.units_if_auto == 480
     assert breakdown.units_if_auto == 7_500
     assert "экономия 480" in "\n".join(breakdown.as_lines())
 
