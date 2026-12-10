@@ -1,0 +1,33 @@
+# Active delivery status
+
+- **slug:** point-b-tail
+- **stack:** delivery@2.00, cqg@2.55, okf@1.19
+- **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
+- **class:** M
+- **kind:** feature
+- **repro_test:** tests/test_point_b_tail.py (M216, M217)
+- **diagnosis:** n/a reason=причина названа кодом: `classify/coverage.py` считает месяц после конца работ без строки непокупленным и тогда, когда его купили (граница Z75 из `point-b-after-end`); провайдер `fixture` якорит ряд на конце работ и месяцев после него не отдаёт
+- **phase:** specify
+- **builder:** agent:claude
+- **verifier:** human:anthony
+- **human_ok_spec:** deferred reason=примеры M212–M217 (обе поставки второй части) уходят владельцу на подпись до кода; M205 и M211 — вариант «а» (вопрос открыт)
+- **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
+- **shape-oracles:** cqg-deployed
+- **behavior-oracles:** tests-present
+- **artifact_oracle:** tests/test_point_b_tail.py reason=купленный пустой хвост — вердикт и повторная покупка (M216), докупка после нового полного месяца (M217); стенд — фикстуры с месяцами после конца работ: вердикт со сдвигом без причины «не куплены месяцы»
+- **ci-oracles:** tooling
+- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `point-b-tail` от `main` после слияния `point-b-after-end`; основная копия остаётся на `main`
+- **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
+- **blockers:** none
+- **new_dependency:** none
+- **runtime_paths:** none reason=новых сетевых путей нет: шаг 1 покупает меньше, а не по-новому
+- **irreversible_surfaces:** none reason=цель — без миграции: «куплено по» выводится из того, что уже хранится; понадобится миграция — строкой здесь до кода
+- **model_surface:** n/a reason=модель не вызывается
+- **rule_enforcers:** n/a reason=model_surface не объявлена
+- **canon_drift_waiver:** no
+- **baseline_growth_waiver:** no
+- **waivers:** none
+- **observability:** 1
+- **observe_signal:** на проде после версии порогов со сдвигом и докупки: у проектов, пропавших у Ahrefs после кампании, — причина о данных Ahrefs, а не «не куплены месяцы»; повторных запросов хвоста в журнале расхода нет
+- **observe_until:** 2027-01-31
+- **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4
