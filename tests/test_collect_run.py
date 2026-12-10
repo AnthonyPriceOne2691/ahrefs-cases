@@ -10,6 +10,7 @@ B10 (журнал units), B11 (пустая история — пропуск, �
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from pathlib import Path
 
@@ -461,4 +462,6 @@ async def test_scheme_auto_halves_the_estimate_and_says_so(
     assert report.projects_total == DOMAINS, "проектов сто, а не двести (L13)"
     breakdown = "\n".join(report.scheme_lines)
     assert "two_points: 100 проект(ов), 10000 units" in breakdown
-    assert "N" in breakdown, "отчёт называет цену альтернативы, иначе смета необъяснима"
+    assert re.search(r"против \d+ историей, экономия \d+", breakdown), (
+        "отчёт называет цену альтернативы, иначе смета необъяснима"
+    )
