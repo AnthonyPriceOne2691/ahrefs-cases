@@ -7,7 +7,7 @@
 - **kind:** feature
 - **repro_test:** tests/test_point_b_tail.py (M216, M217)
 - **diagnosis:** n/a reason=причина названа кодом: `classify/coverage.py` считает месяц после конца работ без строки непокупленным и тогда, когда его купили (граница Z75 из `point-b-after-end`); провайдер `fixture` якорит ряд на конце работ и месяцев после него не отдаёт
-- **phase:** specify
+- **phase:** plan
 - **builder:** agent:claude
 - **verifier:** human:anthony
 - **human_ok_spec:** yes at=2026-12-10T13:52 by=human:anthony reason=примеры M212–M217 (обе поставки второй части) подписаны в тексте спеки на коммите `49335f5`, до кода; слово владельца — в чате сессии агента; M205 и M211 — вариант «а» (вопрос открыт)
