@@ -7,7 +7,7 @@
 - **kind:** feature
 - **repro_test:** tests/test_fixture_tail.py
 - **diagnosis:** n/a reason=причина названа кодом: генератор фикстур строит ряд назад от конца работ (`collect/fixtures/generator.py`), а провайдер `fixture` месяцев после него не отдаёт, поэтому на стенде каждая кампания со сдвигом точки Б — «не куплено» или пустой хвост, и показ хвоста (`point-b-case`) проверить не на чем
-- **phase:** tasks
+- **phase:** implement
 - **builder:** agent:claude
 - **verifier:** human:anthony
 - **human_ok_spec:** yes at=2026-12-10T13:52 by=human:anthony reason=спека общая на три поставки второй части (`point-b-tail`, `point-b-fixtures`, `point-b-case`), примеры M212–M217 подписаны до кода; у этой поставки своих примеров нет — она даёт стенду фикстуры хвоста; слово владельца — в чате сессии агента

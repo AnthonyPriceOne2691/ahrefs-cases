@@ -36,7 +36,13 @@ class AhrefsFixture:
         # иначе значение месяца зависело бы от того, каким окном его спросили,
         # и вердикт ехал бы вслед за схемой сбора (та выбирается по цене).
         anchor = request.period_end or request.date_to or date.today()  # noqa: DTZ011
-        series = generate_series(request.target, scenario, seed=self._table.seed, end=anchor)
+        # Месяцы после конца работ — по `date_to` (Z75): живой Ahrefs их отдаёт, и без
+        # них каждая кампания со сдвигом точки Б на стенде получала «не куплены месяцы».
+        # Это продолжение формы от якоря, а не новый ряд от конца окна. Без `date_to`
+        # хвоста нет: «по сегодня» сделало бы ответ фикстуры функцией календаря.
+        series = generate_series(
+            request.target, scenario, seed=self._table.seed, end=anchor, through=request.date_to
+        )
 
         wanted = set(spec.metrics.values())
         points = tuple(
