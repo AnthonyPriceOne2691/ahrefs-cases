@@ -283,30 +283,34 @@ describe('пропуски прогона', () => {
   });
 });
 
-describe('раскрытие показывает только проблемы', () => {
-  /** Судьбы прогона такими, какими их отдаёт живой API: все исходы подряд.
-   *  E1 держал в ответе один пропущенный домен и потому не видел, что
-   *  раскрытие рисует и собранные — на проде это почти все строки. */
-  function fatesRun(
-    fates: { domain: string; outcome: string; reason?: string; project_deleted?: boolean }[],
-  ) {
-    const card = {
-      ...run(12, 'partial', { projects_ok: 3, projects_skipped: 2 }),
-      fates: fates.map((fate) => ({ reason: '', units_actual: 132, ...fate })),
-    };
-    server({
-      '/api/runs': {
-        status: 200,
-        body: [run(12, 'partial', { projects_ok: 3, projects_skipped: 2 })],
-      },
-      '/api/runs/12': { status: 200, body: card },
-    });
-  }
+/** Судьбы прогона такими, какими их отдаёт живой API: все исходы подряд.
+ *  E1 держал в ответе один пропущенный домен и потому не видел, что
+ *  раскрытие рисует и собранные — на проде это почти все строки. */
+function fatesRun(
+  fates: { domain: string; outcome: string; reason?: string; project_deleted?: boolean }[],
+) {
+  const card = {
+    ...run(12, 'partial', { projects_ok: 3, projects_skipped: 2 }),
+    fates: fates.map((fate) => ({ reason: '', units_actual: 132, ...fate })),
+  };
+  server({
+    '/api/runs': {
+      status: 200,
+      body: [run(12, 'partial', { projects_ok: 3, projects_skipped: 2 })],
+    },
+    '/api/runs/12': { status: 200, body: card },
+  });
+}
 
+describe('раскрытие показывает только проблемы', () => {
   it('в раскрытии только те, кого прогон не собрал', async () => {
     fatesRun([
       { domain: 'client-15.example', outcome: 'ok', reason: 'вся история уже собрана' },
-      { domain: 'client-19.example', outcome: 'skipped_no_data', reason: 'Ahrefs не отдал историю' },
+      {
+        domain: 'client-19.example',
+        outcome: 'skipped_no_data',
+        reason: 'Ahrefs не отдал историю',
+      },
       { domain: 'client-03.example', outcome: 'ok' },
       { domain: 'client-13.example', outcome: 'failed', reason: 'Ahrefs ответил 500' },
       { domain: 'client-16.example', outcome: 'ok' },

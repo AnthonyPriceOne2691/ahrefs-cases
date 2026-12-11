@@ -566,7 +566,10 @@ def test_fates_name_the_domain_as_people_write_it(
     card = client.get(f"/api/runs/{run_id}", headers=_headers(client)).json()
 
     # W2: обратно не разбирается — канон, а не падение журнала (правило 4а).
-    assert sorted(fate["domain"] for fate in card["fates"]) == ["müller-shop.example", "xn--zz.example"]
+    assert sorted(fate["domain"] for fate in card["fates"]) == [
+        "müller-shop.example",
+        "xn--zz.example",
+    ]
 
 
 def test_journal_names_the_mode_of_each_run(
