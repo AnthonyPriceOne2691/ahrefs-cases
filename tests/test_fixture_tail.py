@@ -158,7 +158,7 @@ def test_months_up_to_the_end_are_the_numbers_from_before(scenario: ScenarioName
     Без `through` — так генератор зовут golden-таблица Ф3 и прежние тесты. Конец работ —
     первое, среднее и последнее число месяца: якорь — месяц.
     """
-    for domain in ("d1.example.com", "D5.Example.com", "x.example"):
+    for domain in ("d1.example.com", "Mixed.Example.com", "x.example"):
         for end in (date(2026, 6, 1), date(2026, 5, 15), MAY):
             before = _generated_before_z75(domain, scenario, end=end)
             plain = generate_series(domain, scenario, seed=SEED, end=end)
@@ -171,7 +171,7 @@ def test_tail_leaves_the_months_before_it_alone(scenario: ScenarioName) -> None:
     """С хвостом на год голова ряда — те же прежние числа. Хвост при этом есть — кроме
     пустого домена и сайта, пропавшего сразу после кампании, — иначе равенство доказывало
     бы только, что его нет."""
-    for domain in ("d1.example.com", "D5.Example.com", "x.example"):
+    for domain in ("d1.example.com", "Mixed.Example.com", "x.example"):
         for end in (date(2026, 6, 1), date(2026, 5, 15), MAY):
             before = _generated_before_z75(domain, scenario, end=end)
             longer = generate_series(domain, scenario, seed=SEED, end=end, through=YEAR_AFTER)
@@ -217,7 +217,8 @@ async def test_months_after_the_works_continue_the_shape() -> None:
 
 
 async def test_month_value_does_not_depend_on_the_window() -> None:
-    """L106: месяц после конца работ приходит одним числом, каким окном его ни спроси.
+    """Месяц после конца работ приходит одним числом, каким окном его ни спроси: значение месяца —
+    свойство месяца, а не окна запроса.
 
     Окна — как у сбора: вся история, хвост, окно точки Б, один месяц и окно дальше конца
     измерения, то есть и `date_to` разной дальности. Обе выдачи — трафик и ссылочное.
@@ -278,7 +279,8 @@ def test_long_tail_stays_on_the_scale() -> None:
 
 async def test_vanished_site_has_no_rows_after_the_works() -> None:
     """M216: сайт пропал после кампании — после конца работ строк нет, до него — как у всех.
-    Тот же запрос хвоста по обычному домену — три строки: положительный контроль (L250)."""
+    Тот же запрос хвоста по обычному домену — три строки: положительный контроль, пустоту даёт
+    сценарий, а не запрос."""
     vanished = ScenarioName.VANISHED_AFTER_END
     table = ScenarioTable(assignments={"gone.example": vanished}, seed=SEED)
     tail = await _fetch("gone.example", date_from=JUN, date_to=AUG_END, table=table)
