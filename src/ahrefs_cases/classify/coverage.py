@@ -71,6 +71,7 @@ def gap(
     period_end: date,
     measured_end: date,
     windows: Windows,
+    bought_until: date | None,
 ) -> CoverageGap:
     """Что версия порогов просит и чего из этого **не покупали**.
 
@@ -97,9 +98,12 @@ def gap(
     период покупается целиком. Месяц внутри периода (до конца измерения, если
     работы ещё идут), которого нет в серии, — это не пробел в покупке, а
     отсутствие данных у Ahrefs; о нём говорит `rules._truncated_history` справочной
-    записью, и группу она не меняет. Месяц после конца работ без строки —
-    «не куплено» и тогда, когда его купили, а Ahrefs его не знает: сайт, пропавший
-    после кампании, — ограничение, названное в Z75.
+    записью, и группу она не меняет. Месяц после конца работ без строки — «не
+    куплено», пока запрос его не захватил. `bought_until` — память сбора, по какой
+    день запрос захватил хвост (`collect/bought.py`): до неё месяц без строки — «нет
+    у Ahrefs», как внутри периода, — сайт пропал после кампании, и группу решают
+    строки, что есть (Z75). Параметр без умолчания (L107): вызывающий, забывший
+    память, молча просил бы докупить купленное.
 
     **Граница проведена по периоду, а не по краям собранной серии.** Прежняя
     редакция считала непокупленным любой месяц вне серии, и живая проверка
@@ -117,12 +121,12 @@ def gap(
     if not known:
         return CoverageGap(point_a=(), point_b=(), baseline=())
 
-    bought_until = min(period_end, measured_end)
+    bought = min(period_end, measured_end)
+    if bought_until is not None:
+        bought = max(bought, bought_until)
 
     def unbought(months: list[date]) -> tuple[date, ...]:
-        return tuple(
-            m for m in months if m not in known and not (period_start <= m <= bought_until)
-        )
+        return tuple(m for m in months if m not in known and not (period_start <= m <= bought))
 
     return CoverageGap(
         point_a=unbought(points_module.window_a(period_start, windows)),

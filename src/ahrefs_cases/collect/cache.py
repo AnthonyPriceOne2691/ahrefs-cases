@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
@@ -224,6 +224,12 @@ REMEMBERED_EMPTY = "истории нет, проверено"
 (Z33: память держалась один прогон из трёх). Засчитай его проверкой — каждый
 прогон из памяти продлевал бы её бесконечно."""
 
+TAIL_EMPTY = "после конца работ у Ahrefs строк нет"
+"""Причина `ok`: запрос, начатый после конца работ, вернул пусто (`collect/fetch.py`, Z75).
+
+Не «нет данных» — пусто только после кампании (L13, L130) — и не проверка домена: в подсчёте
+подтверждений пропускается, как `REMEMBERED_EMPTY` (`empty_since`)."""
+
 
 async def empty_since(session: AsyncSession, project: Project) -> datetime | None:
     """Когда по проекту последний раз получили пустую историю — если это
@@ -239,10 +245,11 @@ async def empty_since(session: AsyncSession, project: Project) -> datetime | Non
     поверить с первого раза значит замолчать проблему на месяц. Если после
     пустых ответов домен успели собрать, память не действует вовсе.
 
-    Исходы, взятые из самой памяти (`REMEMBERED_EMPTY`), пропускаются: они не
-    проверки, и срок отсчитывается от последнего настоящего запроса. Исходы
-    сборки кейсов (`CASE_OUTCOMES`) — тоже: Ahrefs она не спрашивает, а судьбу
-    пишет каждому проекту, пустому домену тоже, и «вердикта нет» после двух
+    Исходы, взятые из самой памяти (`REMEMBERED_EMPTY`), и пустой хвост после конца работ
+    (`TAIL_EMPTY`) пропускаются: они не проверки домена, и срок отсчитывается от последнего
+    настоящего запроса. Хвост рвал бы цепочку пустого домена, собранного двумя точками; домен с
+    историей он не глушит. Исходы сборки кейсов (`CASE_OUTCOMES`) — тоже: Ahrefs она не
+    спрашивает, а судьбу пишет каждому проекту, пустому домену тоже, и «вердикта нет» после двух
     «нет данных» рвало бы цепочку — следующий сбор покупал бы пустоту заново.
 
     Строки удалённых проектов того же домена считаются тоже: удаление обнуляет
@@ -251,8 +258,8 @@ async def empty_since(session: AsyncSession, project: Project) -> datetime | Non
     делятся — у каждой она своя, как прежде.
     """
     needed = config.ahrefs.empty_confirmations
-    from_memory = (RunItem.outcome == RunItemOutcome.OK) & RunItem.reason.startswith(
-        REMEMBERED_EMPTY, autoescape=True
+    not_checks = (RunItem.outcome == RunItemOutcome.OK) & or_(
+        RunItem.reason.startswith(REMEMBERED_EMPTY, autoescape=True), RunItem.reason == TAIL_EMPTY
     )
     stmt = (
         select(RunItem.outcome, Run.finished_at)
@@ -262,7 +269,7 @@ async def empty_since(session: AsyncSession, project: Project) -> datetime | Non
                 RunItem.project_id == project.id,
                 and_(RunItem.project_id.is_(None), RunItem.raw_domain == project.domain),
             ),
-            ~from_memory,
+            ~not_checks,
             RunItem.outcome.not_in(CASE_OUTCOMES),
         )
         .order_by(RunItem.id.desc())
@@ -294,6 +301,7 @@ async def window_is_covered(
     window_from: date,
     window_to: date,
     now: date,
+    tail: Collection[date],
 ) -> bool:
     """Куплено ли окно целиком. Решение по окну **бинарное**, и это не упрощение.
 
@@ -311,10 +319,16 @@ async def window_is_covered(
 
     Текущий (незакрытый) месяц внутри окна учитывается тем же правилом, что в
     `next_date_from`: окно считается покрытым, только если данные свежее TTL.
+
+    Месяцы `tail` — хвост после конца работ, который запрос уже захватил
+    (`collect/bought.py`, Z75): они куплены и без строки, и строк за них окно не ждёт.
+    Пустого ряда память не заменяет: «уже куплено» рвало бы цепочку пустого домена (Z33).
     """
     if not metrics:
         return False
 
+    months = _months_range(window_from, window_to)
+    in_tail = [month for month in months if month in tail]
     stmt = (
         select(
             MetricPoint.metric,
@@ -322,24 +336,18 @@ async def window_is_covered(
             func.max(MetricPoint.fetched_at).label("fetched_at"),
         )
         .where(*_in_window(project_id, metrics, source, window_from, window_to))
+        .where(MetricPoint.point_date.not_in(in_tail))
         .group_by(MetricPoint.metric)
     )
     rows = (await session.execute(stmt)).all()
-    if len(rows) < len(set(metrics)):
+    expected = len(months) - len(in_tail)
+    if expected and (len(rows) < len(set(metrics)) or any(row.months < expected for row in rows)):
         return False
-
-    expected = _months_between(window_from, window_to)
-    if any(row.months < expected for row in rows):
+    if not expected and (await coverage(session, project_id, metrics, source)).is_empty:
         return False
     if window_to <= closed_through(now):
         return True
-    return is_fresh(min(row.fetched_at for row in rows))
-
-
-def _months_between(window_from: date, window_to: date) -> int:
-    """Сколько месячных строк ожидается в окне. Обе границы включительно."""
-    months = (window_to.year - window_from.year) * 12 + (window_to.month - window_from.month)
-    return max(1, months + 1)
+    return bool(rows) and is_fresh(min(row.fetched_at for row in rows))
 
 
 def _in_window(
@@ -373,6 +381,7 @@ async def missing_span(
     *,
     window_from: date,
     window_to: date,
+    tail: Collection[date],
 ) -> tuple[date, date] | None:
     """Какой отрезок окна не куплен. `None` — куплено всё.
 
@@ -387,6 +396,9 @@ async def missing_span(
     набора дыр: при построчном биллинге лишний месяц стоит одну строку, а
     дробление на отдельные запросы упирается в минимум 50 units за каждый — то
     есть выходит дороже на любом реалистичном числе дыр.
+
+    Месяцы `tail` — купленный хвост после конца работ (`collect/bought.py`, Z75):
+    строк за них нет, но и докупать их нечего.
     """
     if not metrics:
         return None
@@ -397,7 +409,7 @@ async def missing_span(
         .group_by(MetricPoint.point_date)
         .having(func.count(func.distinct(MetricPoint.metric)) >= len(set(metrics)))
     )
-    present = {row.point_date for row in (await session.execute(stmt)).all()}
+    present = {row.point_date for row in (await session.execute(stmt)).all()}.union(tail)
     missing = [month for month in _months_range(window_from, window_to) if month not in present]
     if not missing:
         return None
@@ -443,6 +455,7 @@ def next_date_from(
     window_to: date,
     now: date,
     fresh: bool,
+    tail: Collection[date],
 ) -> date | None:
     """С какого месяца докупать историю. `None` — не докупать вовсе.
 
@@ -452,17 +465,24 @@ def next_date_from(
     2. собрано по закрытый месяц включительно → берём со следующего месяца;
     3. собран и текущий месяц → перезапрашиваем **только его**, и только если
        истёк TTL: текущий месяц меняется, но не ежеминутно.
+
+    Купленный хвост после конца работ (`tail`, `collect/bought.py`, Z75) — граница
+    наравне с последней строкой: месяц, который запрос захватил, а Ahrefs не знает,
+    второй раз не покупается. Месяцы хвоста — первыми числами: последний закрытый
+    месяц днём своего конца не прошёл бы сравнение с `closed` и покупался бы снова.
+    Пустой базы хвост не заменяет — домен без строк спрашивается заново (Z33).
     """
     if known.is_empty or known.last_point is None:
         return window_from
 
+    last = max([known.last_point, *tail])
     closed = closed_through(now)
-    if known.last_point < closed:
-        candidate = _next_month(known.last_point)
+    if last < closed:
+        candidate = _next_month(last)
     elif fresh:
         return None
     else:
-        candidate = _month_start(known.last_point)
+        candidate = _month_start(last)
 
     if candidate > window_to:
         return None

@@ -20,7 +20,7 @@ from datetime import date
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases import config
-from ahrefs_cases.collect import cache
+from ahrefs_cases.collect import bought, cache
 from ahrefs_cases.collect.endpoints import (
     PAGES_HISTORY,
     STAGE1_SPECS,
@@ -44,7 +44,7 @@ from ahrefs_cases.collect.scheme import (
     span_end,
 )
 from ahrefs_cases.config.ahrefs import CollectSchemeMode
-from ahrefs_cases.storage._enums import Metric, MetricSource
+from ahrefs_cases.storage._enums import MetricSource
 from ahrefs_cases.storage.geo import ahrefs_country
 from ahrefs_cases.storage.models.project import Project
 
@@ -396,10 +396,15 @@ async def _tasks_for_spec(
     цены. У истории есть смысл сузить окно: цена растёт со строками. У окна
     точки — нет: запрос на один месяц и на четыре стоят одинаково (минимум 50),
     поэтому окно либо куплено целиком, либо покупается целиком заново.
+
+    Купленным считается и хвост после конца работ, который Ahrefs вернул пустым
+    (`collect/bought.py`, Z75): память читается раз на проект и endpoint и идёт во
+    все три вопроса к кэшу. `refresh` обходит их все — купить заново.
     """
     tasks: list[CollectTask] = []
     cached: list[CachedTask] = []
     metrics = tuple(spec.metrics.values())
+    tail = await bought.tail_of(session, project, metrics, source=source, refresh=refresh)
     for window in choice.windows:
         asked_window = window
         if spec.needs_series and not refresh:
@@ -413,14 +418,21 @@ async def _tasks_for_spec(
                 source,
                 window_from=window.date_from,
                 window_to=window.date_to,
+                tail=tail,
             )
             if span is None:
                 cached.append(_cached(project, spec, "серия уже куплена целиком"))
                 continue
             asked_window = Window(date_from=span[0], date_to=span_end(span[1], window.date_to))
-        elif choice.scheme is CollectScheme.FULL_HISTORY:
-            date_from = await _incremental_from(
-                session, project, metrics, window, source=source, now=now, refresh=refresh
+        elif choice.scheme is CollectScheme.FULL_HISTORY and not refresh:
+            known = await cache.coverage(session, project.id, metrics, source)
+            date_from = cache.next_date_from(
+                known,
+                window_from=window.date_from,
+                window_to=window.date_to,
+                now=now,
+                fresh=cache.is_fresh(known.fetched_at),
+                tail=tail,
             )
             if date_from is None:
                 cached.append(_cached(project, spec))
@@ -434,6 +446,7 @@ async def _tasks_for_spec(
             window_from=window.date_from,
             window_to=window.date_to,
             now=now,
+            tail=tail,
         ):
             cached.append(_cached(project, spec, f"окно {window.date_from:%Y-%m} уже куплено"))
             continue
@@ -475,25 +488,3 @@ async def _skip_reason(session: AsyncSession, project: Project, *, refresh: bool
         return None
     when = checked_at.date().isoformat() if checked_at else "?"
     return f"{cache.REMEMBERED_EMPTY} {when} — повтор через {config.ahrefs.empty_retry_days} дн."
-
-
-async def _incremental_from(
-    session: AsyncSession,
-    project: Project,
-    metrics: Sequence[Metric],
-    window: Window,
-    *,
-    source: MetricSource,
-    now: date,
-    refresh: bool,
-) -> date | None:
-    if refresh:
-        return window.date_from
-    known = await cache.coverage(session, project.id, metrics, source)
-    return cache.next_date_from(
-        known,
-        window_from=window.date_from,
-        window_to=window.date_to,
-        now=now,
-        fresh=cache.is_fresh(known.fetched_at),
-    )

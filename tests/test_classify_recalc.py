@@ -290,6 +290,7 @@ def test_hole_inside_history_is_not_a_coverage_gap() -> None:
         period_end=PERIOD_END,
         measured_end=PERIOD_END,
         windows=windows,
+        bought_until=None,
     )
 
     assert gap.is_empty

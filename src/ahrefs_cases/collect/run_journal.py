@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases import config
+from ahrefs_cases.collect.bought import remember, tail_reached
 from ahrefs_cases.collect.budget import key_fingerprint, record_spend
 from ahrefs_cases.collect.fetch import TaskOutcome
 from ahrefs_cases.collect.series import store_history
@@ -368,9 +369,18 @@ _PROJECT_STATUS_BY_OUTCOME = {
 """`SKIPPED_ABORTED` намеренно отсутствует: по такому домену мы ничего не
 спрашивали, и менять его статус значило бы записать незнание как результат."""
 
+_TAIL_BOUGHT_BY = frozenset({RunItemOutcome.OK, RunItemOutcome.SKIPPED_NO_DATA})
+"""Исходы, после которых хвост после конца работ куплен: запрос ушёл и оплачен, сколько
+бы строк ни вернул Ahrefs. `failed` памяти не пишет — запрос не оплачен (L87)."""
+
 
 async def store_outcome(session: AsyncSession, run: Run, item: TaskOutcome) -> int:
-    """Записать исход одной задачи: точки, расход, строку журнала, статус проекта."""
+    """Записать исход одной задачи: точки, расход, строку журнала, статус проекта.
+
+    И память «после конца работ куплено по» (`collect/bought.py`) — той же транзакцией,
+    что строка журнала: откат прогона до чекпойнта забирает их вместе. Задачи из кэша
+    сюда не приходят — они не запросы, и памяти не пишут.
+    """
     points = 0
     if item.result is not None:
         points = await store_history(
@@ -387,6 +397,9 @@ async def store_outcome(session: AsyncSession, run: Run, item: TaskOutcome) -> i
         units_actual=item.result.units_actual if item.result else 0,
     )
     await _apply_project_status(session, item)
+    until = tail_reached(item.task.request)
+    if until is not None and item.outcome in _TAIL_BOUGHT_BY:
+        remember(run, item.task.project_id, item.task.spec.metrics.values(), until)
     return points
 
 

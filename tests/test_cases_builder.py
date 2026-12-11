@@ -422,7 +422,9 @@ async def test_case_refuses_when_the_verdict_came_from_other_data(
     assert "classify" in refused[0].detail
     assert "вердикт не про эти данные: 1" in "\n".join(by_live.as_lines())
     # Тот же вердикт с его собственными рядами — обычный собранный кейс.
-    assert [item.domain for item in by_fixture.by_outcome(CaseOutcome.BUILT)] == ["client-30.example"]
+    assert [item.domain for item in by_fixture.by_outcome(CaseOutcome.BUILT)] == [
+        "client-30.example"
+    ]
 
 
 async def test_verdict_without_a_source_does_not_produce_a_case(db_session: AsyncSession) -> None:
