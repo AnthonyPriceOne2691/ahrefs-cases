@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { forgetToken, rememberToken } from '../../api/client';
 import type { Call, Reply } from '../../test/thresholds';
 import {
+  PAYLOAD,
   PAYLOAD_DR,
   PAYLOAD_SUPPORTING_FROM_ZERO,
   PAYLOAD_FROM_ZERO,
@@ -502,5 +503,28 @@ describe('окно правки не закрывается само', () => {
 
     await screen.findByRole('button', { name: 'Править пороги' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('точка Б после конца работ (M215)', () => {
+  it('M215: новая версия на базе версии со сдвигом на 3 — тоже 3, и поле не правится', async () => {
+    const base = { ...PAYLOAD, windows: { ...PAYLOAD.windows, point_b_after_end_months: 3 } };
+    const { calls } = server({
+      'GET /api/auth/me': ME_EDIT,
+      'GET /api/rulesets': { status: 200, body: [ruleset('2026-09-I', true, base)] },
+      'POST /api/rulesets': SAVED,
+      'POST /api/rulesets/2026-09-II/preview': { status: 200, body: PREVIEW },
+    });
+
+    showThresholds();
+    await openForm();
+    const form = await screen.findByRole('dialog');
+    expect(within(form).queryByLabelText(/после конца работ/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Сохранить версию/ }));
+
+    await waitFor(() => expect(calls.some((call) => call.method === 'POST')).toBe(true));
+    const saved = calls.find((call) => call.url === '/api/rulesets' && call.method === 'POST');
+    const payload = saved?.body?.payload as { windows: Record<string, unknown> };
+    expect(payload.windows.point_b_after_end_months).toBe(3);
   });
 });

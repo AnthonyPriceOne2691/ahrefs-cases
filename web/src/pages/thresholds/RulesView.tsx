@@ -7,7 +7,7 @@
 import { Alert, Badge, Divider, Group, List, Stack, Text, Title } from '@mantine/core';
 
 import type { GroupRule, Rules } from './rules';
-import { baselineWords, groupSentences } from './rules';
+import { baselineWords, groupSentences, pointBPlace } from './rules';
 
 function GroupBlock({
   title,
@@ -97,6 +97,7 @@ export function RulesView({ rules }: { rules: Rules }) {
         label="Точка Б — среднее за"
         value={rules.pointBMonths === null ? '—' : `${rules.pointBMonths} мес.`}
       />
+      <Fact label="Точка Б стоит" value={pointBPlace(rules.pointBAfterEndMonths)} />
       <Fact label="База отсчёта" value={baselineWords(rules.baseline)} />
       <Fact
         label="Месяцев до старта в базе"
