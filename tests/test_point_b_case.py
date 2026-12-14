@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.sheet_pages import sheet_pages
 
 from ahrefs_cases.api.routers.projects import project_charts
 from ahrefs_cases.cases.builder import build_cases
@@ -122,7 +123,8 @@ async def _case(
     await session.flush()
     report = await build_cases(session, version=version, source=SOURCE, only=[project.id])
     (attempt,) = report.attempts
-    assert attempt.case is not None, attempt.detail
+    if attempt.case is None:
+        pytest.fail(f"кейс не собран: {attempt.detail}")
     return attempt.case
 
 
@@ -211,6 +213,38 @@ async def test_marks_of_a_short_period_do_not_collide(db_session: AsyncSession) 
     svg = charts(case)[0]["svg"]
     assert "конец работ" in svg
     assert _collisions(svg) == []
+
+
+async def test_sheet_with_the_months_after_the_works_stays_one_page(
+    db_session: AsyncSession,
+) -> None:
+    """M212: подпись, предложение текста и пометки рисунка не уводят лист на вторую страницу.
+
+    Худший случай по высоте — оба графика ТЗ и Domain Rating. Лист мерит растеризатор, а не
+    догадка «должно поместиться».
+    """
+    project = await _project(db_session, "after-page.example", FEB, MAY, months=7, dr=True)
+    for metric, first in ((Metric.KW_TOP3, 50.0), (Metric.KW_TOP4_10, 120.0)):
+        for i, month in enumerate(_months(FEB, 7)):
+            db_session.add(
+                MetricPoint(
+                    project_id=project.id,
+                    metric=metric,
+                    point_date=month,
+                    value=first + 3.0 * i,
+                    source=SOURCE,
+                    fetched_at=datetime(2026, 12, 1, tzinfo=UTC),
+                )
+            )
+    await db_session.flush()
+    case = await _case(db_session, project)
+
+    html = render_html(case)
+
+    assert html.count("<svg") == 2, "оба графика ТЗ — худший случай по высоте"
+    assert "Динамика показана по 08.2026: через 3 мес. после конца работ." in _sheet(case)
+    assert "Рост посчитан через 3 мес. после конца работ" in case.narrative
+    assert sheet_pages(html) == 1
 
 
 # --- Неполное окно и следующая кампания (M213) ----------------------------------
