@@ -1,0 +1,31 @@
+# Active delivery status
+
+- **slug:** point-b-case
+- **stack:** delivery@2.00, cqg@2.55, okf@1.19
+- **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
+- **class:** M
+- **kind:** feature
+- **repro_test:** tests/test_point_b_case.py (M212–M215)
+- **diagnosis:** n/a reason=причина названа кодом: отрезок данных кейса (`cases/model.data_span`) за конец работ не заходит, а кейс не знает, что поставило конец измерения (`collect/measurement.measure`): под версией со сдвигом точка Б посчитана по месяцам после конца работ, а лист подписан «за период работ», ось графика кончается концом работ, текст и бриф о сдвиге молчат, экран порогов поля не показывает
+- **phase:** tasks
+- **builder:** agent:claude
+- **verifier:** human:anthony
+- **human_ok_spec:** yes at=2026-12-10T13:52 by=human:anthony reason=спека общая на три поставки второй части (`point-b-tail`, `point-b-fixtures`, `point-b-case`), примеры M212–M217 подписаны в тексте спеки на коммите `08231bc`, до кода; примеры этой поставки — M212–M215; M205 и M211 — вариант «а» (вопрос открыт); слово владельца — в чате сессии агента
+- **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
+- **shape-oracles:** cqg-deployed
+- **behavior-oracles:** tests-present
+- **artifact_oracle:** tests/test_point_b_case.py reason=подпись листа, ось, приглушённые месяцы, пунктир конца работ и полосы окон (M212); подпись и текст при неполном окне и при следующей кампании (M213); текст и бриф, версия без поля и с 0 — как до поставки (M214); график карточки — тот же рисунок, что на листе, экран порогов (M215); стенд — кейсы под версией со сдвигом: PDF, бриф, карточка, экран порогов (L263)
+- **ci-oracles:** tooling
+- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `point-b-case` от `main` после слияния `point-b-fixtures` (#3); основная копия остаётся на `main`
+- **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
+- **blockers:** none
+- **new_dependency:** none
+- **runtime_paths:** none reason=Ahrefs не вызывается: меняется только показ — подписи, ось, текст, бриф, экран порогов
+- **irreversible_surfaces:** none reason=схема базы не меняется; кейс в базе хранит текст и путь к PDF, а не `CaseData` — откат кода возвращает прежний показ в следующих сборках; собранные PDF сами не пересобираются
+- **model_surface:** n/a reason=модель не вызывается
+- **rule_enforcers:** n/a reason=model_surface не объявлена
+- **canon_drift_waiver:** no
+- **baseline_growth_waiver:** no
+- **waivers:** none
+- **observability:** 1
+- **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4
