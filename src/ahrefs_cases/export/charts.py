@@ -29,8 +29,15 @@ from datetime import date
 from ahrefs_cases.cases.format import number
 from ahrefs_cases.cases.model import KW_TOTAL, CaseSeries
 from ahrefs_cases.classify.points import KW_TOP10
-from ahrefs_cases.export.axis import label_step, month_labels, month_ticks, window_band
-from ahrefs_cases.export.grouping import Grouping, regroup, regroup_window
+from ahrefs_cases.export.axis import (
+    after_end_shade,
+    end_mark,
+    label_step,
+    month_labels,
+    month_ticks,
+    window_band,
+)
+from ahrefs_cases.export.grouping import Grouping, cut_after, regroup, regroup_window
 from ahrefs_cases.export.grouping import period_start as grouping_start
 from ahrefs_cases.export.labels import DIGIT_WIDTH, INK, Mark, mark_glyph, spread
 from ahrefs_cases.export.labels import text as _text
@@ -80,6 +87,7 @@ def curves_svg(
     series: Sequence[CaseSeries],
     *,
     period_start: date,
+    period_end: date | None = None,
     window_a: Sequence[date] = (),
     window_b: Sequence[date] = (),
     point_a: Mapping[str, float] | None = None,
@@ -110,6 +118,9 @@ def curves_svg(
         _paper(),
         _grid(top),
         _before_start(months, period_start),
+        after_end_shade(
+            at, period_end, top=_TOP, height=_HEIGHT - _BOTTOM - _TOP, right=_LEFT + _FIELD_WIDTH
+        ),
         window_band(
             at, window_a, "А", top=_TOP, height=_HEIGHT - _BOTTOM - _TOP, field=_FIELD_WIDTH
         ),
@@ -129,7 +140,8 @@ def curves_svg(
             )
         )
     start_mark, start_hint = _start_mark(months, period_start)
-    parts.append(start_mark)
+    end_line, end_hint = end_mark(at, period_end, top=_TOP, bottom=_HEIGHT - _BOTTOM)
+    parts.extend((start_mark, end_line))
     # Подписи величин собираются вместе и размещаются одной раскладкой: порознь
     # они садились друг на друга и на деления шкалы (Z28).
     marks: list[Mark] = []
@@ -141,7 +153,7 @@ def curves_svg(
             parts.append(point)
             if mark is not None:
                 marks.append(mark)
-    obstacles = [*_axis_marks(top), *([start_hint] if start_hint else [])]
+    obstacles = [*_axis_marks(top), *(hint for hint in (start_hint, end_hint) if hint)]
     parts.append(spread(marks, obstacles, field=_FIELD))
     xs = [_x(month, months) for month in months]
     room = _WIDTH - _LEFT - _RIGHT
@@ -428,6 +440,7 @@ def curve_blocks(
     series: Sequence[CaseSeries],
     *,
     period_start: date,
+    period_end: date | None = None,
     window_a: Sequence[date] = (),
     window_b: Sequence[date] = (),
     grouping: Grouping = Grouping.MONTH,
@@ -447,10 +460,15 @@ def curve_blocks(
     `grouping` сворачивает месяцы в кварталы или годы **до** рисования и
     переносит полосы окон А и Б в те же координаты: окно, оставшееся в месяцах,
     просто исчезло бы с оси периодов.
+
+    `period_end` отмечает конец работ, когда ось заходит за него (Z75). Ряд кончается последним
+    месяцем окна точки Б — это конец отрезка данных вердикта (`cases.model.data_span`): месяцы,
+    докупленные после вердикта, в его рисунок не входят (L41). Окон нет — ряд как есть.
     """
     # Свёртка идёт до рисования: рисовальщик знает только точки, а правило
     # «поток складывается, запас берётся на конец» принадлежит метрике.
-    folded = {item.subject: item for item in regroup(series, grouping)}
+    last = window_b[-1] if window_b else None
+    folded = {item.subject: item for item in regroup(cut_after(series, last), grouping)}
     bands = (regroup_window(window_a, grouping), regroup_window(window_b, grouping))
     # Дата старта работ сворачивается ТЕМ ЖЕ правилом, что ось. Без этого она
     # оставалась месяцем, а ось после свёртки состоит из начал периодов: метка
@@ -458,6 +476,7 @@ def curve_blocks(
     # шага — на годовом шаге уползали к правому краю рисунка. Найдено владельцем
     # 15.09.2026 на `client-10.example`: три шага, три разных места старта.
     folded_start = grouping_start(period_start, grouping)
+    folded_end = grouping_start(period_end, grouping) if period_end else None
     blocks: list[dict[str, str]] = []
     for title, subjects in CHART_BLOCKS:
         rows = [folded[name] for name in subjects if name in folded]
@@ -467,6 +486,7 @@ def curve_blocks(
         svg = curves_svg(
             rows,
             period_start=folded_start,
+            period_end=folded_end,
             window_a=bands[0],
             window_b=bands[1],
             point_a=point_a,

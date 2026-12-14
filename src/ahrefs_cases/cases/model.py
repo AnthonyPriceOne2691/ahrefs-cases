@@ -21,6 +21,7 @@ from types import MappingProxyType
 
 from ahrefs_cases.classify.deltas import Delta
 from ahrefs_cases.classify.points import KW_TOP10
+from ahrefs_cases.collect.measurement import EndLimit, measure
 from ahrefs_cases.storage import geo as geo_module
 from ahrefs_cases.storage._enums import Group, Metric
 from ahrefs_cases.storage.brief import service_label
@@ -189,22 +190,59 @@ class Period:
 
 
 def data_span(period: Period, window_a: Sequence[date], window_b: Sequence[date]) -> Period:
-    """Отрезок, который покрывают точки кейса: от окна точки А до окна точки Б (Z65, Z67).
+    """Отрезок, который покрывают точки кейса: от окна точки А до окна точки Б (Z65, Z67, Z75).
 
     Пока точки стоят на границах периода, отрезок — сам период работ. У сайта моложе
-    периода он начинается первым месяцем окна точки А, у периода, который ещё идёт,
-    кончается последним месяцем окна точки Б. Окон нет (кейс собран до них) — период как
-    есть: о сдвиге мы не знаем. Окна — вердикта, а не рядов: ряды докупают и после него, а
-    числа листа — точки вердикта (урок L41). Правило одно на лист, текст кейса и бриф
-    листа и карточки.
+    периода он начинается первым месяцем окна точки А; кончается последним месяцем окна
+    точки Б, если тот не месяц конца работ: раньше — период ещё идёт, позже — точка Б через
+    N мес. после конца работ. Окон нет (кейс собран до них) — период как есть: о сдвиге мы
+    не знаем. Окна — вердикта, а не рядов: ряды докупают и после него, а числа листа —
+    точки вердикта (урок L41). Правило одно на лист, текст кейса и бриф листа и карточки.
     """
     start, end = period.start, period.end
     if window_a and window_a[0] > date(start.year, start.month, 1):
         start = window_a[0]
-    if window_b and window_b[-1] < date(end.year, end.month, 1):
+    if window_b and window_b[-1] != date(end.year, end.month, 1):
         last = window_b[-1]
         end = date(last.year, last.month, monthrange(last.year, last.month)[1])
     return Period(start=start, end=end)
+
+
+@dataclass(frozen=True, slots=True)
+class AfterEnd:
+    """Точка Б после конца работ (Z75): сколько месяцев просит версия, сколько прошло, что срезало."""
+
+    asked: int
+    """N из версии порогов (`windows.point_b_after_end_months`)."""
+    went: int
+    """Месяцев от конца работ до конца измерения: N, меньше — не прошли или срезала кампания."""
+    limit: EndLimit
+    next_start: date | None = None
+    """Старт следующей кампании сайта — только когда конец измерения поставила она."""
+
+    @classmethod
+    def measured(
+        cls, period_end: date, day: date, *, after_end_months: int, next_start: date | None
+    ) -> AfterEnd | None:
+        """Конец измерения на день вердикта — той же `measure`, что вердикт, смета и сверка.
+
+        `None` — показ как до сдвига: версия без него (N = 0, M204) и период, который ещё
+        идёт (M206), о месяцах после конца работ молчат.
+        """
+        if after_end_months == 0:
+            return None
+        end = measure(period_end, day, after_end_months=after_end_months, next_start=next_start)
+        if end.at < period_end:
+            return None
+        went = (end.at.year - period_end.year) * 12 + end.at.month - period_end.month
+        cut = next_start if end.limit is EndLimit.NEXT_CAMPAIGN else None
+        return cls(asked=after_end_months, went=went, limit=end.limit, next_start=cut)
+
+    @property
+    def passed(self) -> str:
+        """«после конца работ прошёл 1 мес. из 3» — глагол как в справке вердикта."""
+        verb = "прошёл" if self.went == 1 else "прошло"
+        return f"после конца работ {verb} {self.went} мес. из {self.asked}"
 
 
 def late_point_a(period: Period, window_a: Sequence[date]) -> date | None:
@@ -296,6 +334,10 @@ class CaseData:
 
     geo_note: str | None = None
     """Оговорка, когда ряды куплены не по первой стране проекта (`storage.geo.rows_note`, Z53)."""
+
+    after_end: AfterEnd | None = None
+    """Точка Б после конца работ — что поставило конец измерения (Z75). `None` — версия без
+    сдвига или период ещё идёт: лист, текст и бриф — как до сдвига."""
 
     @property
     def geo_label(self) -> str:

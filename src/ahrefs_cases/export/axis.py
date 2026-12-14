@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import date
 
-from ahrefs_cases.export.labels import INK, text
+from ahrefs_cases.export.labels import INK, Mark, text
 
 LABEL_WIDTH = 26.0
 """Место под подпись «01.24» вместе с зазором, в единицах холста."""
@@ -19,6 +19,8 @@ _NICE_STEPS = (1, 2, 3, 6, 12)
 """Шаги подписей, которые человек узнаёт: месяц, два, квартал, полгода, год."""
 
 MUTED = "#898781"
+WORKS = "#1c5cab"
+"""Цвет отметок периода работ — пунктиров «старт работ» и «конец работ»."""
 """Цвет оси: подписи и риски приглушены — ось не спорит с кривой."""
 
 
@@ -120,4 +122,46 @@ def window_band(
     return (
         f'<rect x="{left:.1f}" y="{top}" width="{width:.1f}" '
         f'height="{height:.1f}" fill="{INK}" opacity="0.05"/>' + letter
+    )
+
+
+def after_end_shade(
+    at: Mapping[date, float], period_end: date | None, *, top: float, height: float, right: float
+) -> str:
+    """Месяцы после конца работ приглушены, как месяцы до старта (Z75, M212).
+
+    Точка Б через N мес. после конца работ мерит эффект кампании, но это уже не месяцы
+    работ, и рисунок отличает их тем же приёмом, что месяцы до старта, — зеркально ему: от
+    первого месяца после конца работ до правого края поля.
+    """
+    after = [month for month in at if period_end is not None and month > period_end]
+    if not after:
+        return ""
+    left = at[min(after)]
+    return (
+        f'<rect x="{left:.1f}" y="{top}" width="{right - left:.1f}" '
+        f'height="{height:.1f}" fill="{INK}" opacity="0.04"/>'
+    )
+
+
+def end_mark(
+    at: Mapping[date, float], period_end: date | None, *, top: float, bottom: float
+) -> tuple[str, Mark | None]:
+    """Пунктир «конец работ» на последнем месяце работ — как «старт работ» на первом (M212).
+
+    Только когда ось заходит за конец работ (точка Б после него, Z75): у версии без сдвига
+    рисунок прежний. Месяца конца работ на оси нет (ряд из одних окон) — пунктира нет: на
+    соседнем месяце он назвал бы концом не тот месяц. Подпись — строкой ниже «старт работ»:
+    на коротком периоде они встали бы рядом, а столкновение принадлежит паре.
+    """
+    if period_end is None or period_end not in at or max(at) <= period_end:
+        return "", None
+    x = at[period_end]
+    mark = Mark(x + 7, top + 15, "конец работ", size=8, anchor="start", fill=WORKS)
+    return (
+        f'<line x1="{x:.1f}" y1="{top}" x2="{x:.1f}" y2="{bottom:.1f}" '
+        f'stroke="{WORKS}" stroke-width="1" stroke-dasharray="3 2.5"/>'
+        f'<circle cx="{x:.1f}" cy="{top + 2}" r="6" fill="{WORKS}" opacity="0.12"/>'
+        f'<circle cx="{x:.1f}" cy="{top + 2}" r="2.6" fill="{WORKS}"/>' + mark.draw(mark.y),
+        mark,
     )

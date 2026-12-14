@@ -29,10 +29,10 @@
 6. **График** (`export/charts.py`, `export/axis.py`) — новый аргумент `period_end` у `curves_svg` и `curve_blocks`:
    месяцы после конца работ приглушены, как месяцы до старта; пунктир «конец работ» — на последнем месяце работ, если
    ось за него заходит, через ту же свёртку, что ось (L179), подпись — в препятствия подписей значений (L193). Ряд
-   обрезается по концу отрезка данных в обоих местах вызова (лист — `case.shown`; карточка — `data_span` по окнам её
-   вердикта, без вердикта — как было): точка Б рисуется на последнем месяце оси, а месяцы, купленные после вердикта, в
-   рисунок вердикта не входят (L41). Без `period_end` и без месяцев после конца работ рисунок — байт в байт прежний
-   (M204): новые проверки — только у нового случая.
+   обрезается по последнему месяцу окна точки Б — это конец отрезка данных вердикта (`data_span`) — внутри
+   `curve_blocks`, одним местом для листа и карточки (без окон — как было; см. `decisions.md`): точка Б рисуется на
+   последнем месяце оси, а месяцы, купленные после вердикта, в рисунок вердикта не входят (L41). Без `period_end` и без
+   месяцев после конца работ рисунок — байт в байт прежний (M204): новые проверки — только у нового случая.
 7. **Карточка** (`api/routers/projects.project_charts`) передаёт те же аргументы, что лист; тест «веб и PDF рисуют
    один рисунок» получает их тоже (L75, L258).
 8. **Экран порогов** (`web/src/pages/thresholds/rules.ts`, `RulesView.tsx`): строка «Точка Б стоит» в блоке «Как
@@ -49,10 +49,10 @@
 | `src/ahrefs_cases/cases/model.py` | `AfterEnd`, поле `CaseData.after_end`, `data_span` после конца работ |
 | `src/ahrefs_cases/cases/builder.py` | `measure` в `_attempt`, `build_case(..., after_end=)` |
 | `src/ahrefs_cases/cases/narrative.py` | предложение о конце измерения, месяцы в родительном падеже, допустимые числа |
-| `src/ahrefs_cases/export/html_renderer.py` | `attribution`, `period_end` и обрезка ряда в `charts` |
+| `src/ahrefs_cases/export/html_renderer.py` | `attribution`, `period_end` в `charts` |
 | `src/ahrefs_cases/export/brief_sheet.py` | хвост пункта «Процент роста показателей» |
 | `src/ahrefs_cases/export/charts.py`, `export/axis.py` | `period_end`: приглушение после конца работ, пунктир «конец работ» |
-| `src/ahrefs_cases/api/routers/projects.py` | `period_end` и обрезка ряда в `project_charts` |
+| `src/ahrefs_cases/api/routers/projects.py` | `period_end` в `project_charts` |
 | `web/src/pages/thresholds/rules.ts`, `RulesView.tsx` | строка «Точка Б стоит» |
 | `tests/test_point_b_case.py` | M212–M215 (сервер): подпись, ось, полосы, пунктир, текст, бриф, карточка |
 | `web/src/pages/__tests__/` | M215 (экран): строка при 3, без поля и с 0; новая версия из формы на базе версии с 3 — 3 |
