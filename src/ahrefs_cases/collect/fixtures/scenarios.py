@@ -33,6 +33,12 @@ class ScenarioName(StrEnum):
     LAUNCH = "launch"
     """Запуск нового сайта: Ahrefs знает домен, а трафика в первые месяцы нет —
     месяцы есть, визитов ноль. Точка А — ноль, процента роста нет (Z69)."""
+    VANISHED_AFTER_END = "vanished_after_end"
+    """Сайт пропал после кампании: по конец работ — ровный рост, после конца работ
+    строк нет (M216). Купленный пустой хвост — не «не купили»: вердикт со сдвигом
+    точки Б обязан сказать «данных не хватает», а шаг 1 — не покупать ту же пустоту
+    снова (Z75). Домен получает сценарий строкой в `data/fixtures/scenarios.yml`
+    (`vanished.example.com`), как любой другой."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +60,10 @@ class ScenarioShape:
     """Месяц скачка ссылочного: `refdomains` прыгает втрое и остаётся."""
     zero_months: int = 0
     """Первые месяцы истории с нулём трафика: месяцы в серии есть, визитов нет."""
+    after_end_limit: int | None = None
+    """Сколько месяцев после конца работ ряд ещё продолжается (Z75): `None` — сколько
+    спросят, `0` — сайт пропал сразу после кампании (M216). Числом, а не флагом:
+    «пропал через месяц после конца работ» — та же строка с другим числом."""
 
 
 SHAPES: dict[ScenarioName, ScenarioShape] = {
@@ -70,6 +80,9 @@ SHAPES: dict[ScenarioName, ScenarioShape] = {
     ),
     ScenarioName.EMPTY: ScenarioShape(traffic_growth=1.0, months=0),
     ScenarioName.LAUNCH: ScenarioShape(traffic_growth=2.0, refdomains_growth=1.8, zero_months=4),
+    ScenarioName.VANISHED_AFTER_END: ScenarioShape(
+        traffic_growth=2.6, refdomains_growth=1.9, after_end_limit=0
+    ),
 }
 """Числа подобраны против порогов Приложения А, но пороги Ф3 будут писаться
 против **этих форм**, а не наоборот: подгонять сценарии под пороги значит

@@ -1,33 +1,31 @@
 # Active delivery status
 
-- **slug:** point-b-tail
+- **slug:** point-b-fixtures
 - **stack:** delivery@2.00, cqg@2.55, okf@1.19
 - **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
 - **class:** M
 - **kind:** feature
-- **repro_test:** tests/test_point_b_tail.py (M216, M217)
-- **diagnosis:** n/a reason=причина названа кодом: `classify/coverage.py` считает месяц после конца работ без строки непокупленным и тогда, когда его купили (граница Z75 из `point-b-after-end`), а кэш сбора узнаёт покупку только по строкам — пустой хвост покупается снова; фикстуры с хвостом — поставка `point-b-fixtures`
+- **repro_test:** tests/test_fixture_tail.py
+- **diagnosis:** n/a reason=причина названа кодом: генератор фикстур строит ряд назад от конца работ (`collect/fixtures/generator.py`), а провайдер `fixture` месяцев после него не отдаёт, поэтому на стенде каждая кампания со сдвигом точки Б — «не куплено» или пустой хвост, и показ хвоста (`point-b-case`) проверить не на чем
 - **phase:** verify
 - **builder:** agent:claude
 - **verifier:** human:anthony
-- **human_ok_spec:** yes at=2026-12-10T13:52 by=human:anthony reason=примеры M212–M217 (обе поставки второй части) подписаны в тексте спеки на коммите `08231bc`, до кода; слово владельца — в чате сессии агента; M205 и M211 — вариант «а» (вопрос открыт)
+- **human_ok_spec:** yes at=2026-12-10T13:52 by=human:anthony reason=спека общая на три поставки второй части (`point-b-tail`, `point-b-fixtures`, `point-b-case`), примеры M212–M217 подписаны до кода; у этой поставки своих примеров нет — она даёт стенду фикстуры хвоста; слово владельца — в чате сессии агента
 - **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
-- **artifact_oracle:** tests/test_point_b_tail.py reason=купленный пустой хвост — вердикт и повторная покупка (M216), докупка после нового полного месяца (M217); стенд — на прежних фикстурах, где пуст каждый хвост (путь M216): повторный шаг 1 без запросов хвоста, вердикт со сдвигом без причины «не куплены месяцы»
+- **artifact_oracle:** tests/test_fixture_tail.py reason=месяцы до конца работ — прежние числа, ответы на окна не дальше конца работ — прежние, хвост — продолжение формы, значение месяца не зависит от окна (L106), сайт «пропал после кампании» строк после конца работ не отдаёт; стенд — шаг 1 со сдвигом: у обычного домена хвост со строками, у пропавшего — путь M216; расход шага 2 до и после (L265)
 - **ci-oracles:** tooling
-- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `point-b-tail` от `main` после слияния `point-b-after-end`; основная копия остаётся на `main`
+- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `point-b-fixtures` от `main` после слияния `point-b-tail` (#2); основная копия остаётся на `main`
 - **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
 - **blockers:** none
 - **new_dependency:** none
-- **runtime_paths:** none reason=новых сетевых путей нет: шаг 1 покупает меньше, а не по-новому
-- **irreversible_surfaces:** none reason=цель — без миграции: «куплено по» выводится из того, что уже хранится; понадобится миграция — строкой здесь до кода
+- **runtime_paths:** none reason=провайдер `fixture` — дев, стенд и тесты; живой путь (`AHREFS_PROVIDER=live`) не тронут
+- **irreversible_surfaces:** none reason=без миграции и без данных прода
 - **model_surface:** n/a reason=модель не вызывается
 - **rule_enforcers:** n/a reason=model_surface не объявлена
 - **canon_drift_waiver:** no
 - **baseline_growth_waiver:** no
 - **waivers:** none
-- **observability:** 1
-- **observe_signal:** на проде после версии порогов со сдвигом и докупки: у проектов, пропавших у Ahrefs после кампании, — причина о данных Ahrefs, а не «не куплены месяцы»; повторных запросов хвоста в журнале расхода нет
-- **observe_until:** 2027-01-31
+- **observability:** 0 reason=на прод не влияет: прод ходит в живой Ahrefs, фикстуры — только дев и стенд
 - **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4
