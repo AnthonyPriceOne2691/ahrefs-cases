@@ -1,0 +1,31 @@
+# Active delivery status
+
+- **slug:** card-gradient
+- **stack:** delivery@2.00, cqg@2.55, okf@1.19
+- **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
+- **class:** S
+- **kind:** bugfix
+- **repro_test:** tests/test_api_charts.py (M218)
+- **diagnosis:** n/a reason=причина названа кодом: `_gradient` (`export/charts.py`) давал каждому рисунку id `curve-fill`, а карточка встраивает оба рисунка в одну страницу (`web/src/pages/card/Charts.tsx`, `dangerouslySetInnerHTML`): `url(#curve-fill)` у «Динамики позиций» браузер берёт по первому определению — градиенту трафика; WeasyPrint 70 ищет id внутри своего `<svg>` (`LazyDefs`), поэтому PDF не задет
+- **phase:** verify
+- **builder:** agent:claude
+- **verifier:** human:anthony
+- **human_ok_spec:** n/a reason=класс S (§2.2): mini-spec в tasks.md; пример M218 — на подпись владельцу вместе со словом на PR
+- **human_ok_plan:** n/a reason=подпись плана требуется классу L (§2.2)
+- **shape-oracles:** cqg-deployed
+- **behavior-oracles:** tests-present
+- **artifact_oracle:** tests/test_api_charts.py reason=страница карточки из двух рисунков, собранная из ответа API: заливка каждого графика — цвета его первой кривой по правилу браузера «первое определение id в документе», id градиентов не повторяются (M218); стенд — карточка в светлой и тёмной теме и PDF того же кейса
+- **ci-oracles:** tooling
+- **worktree:** .claude/worktrees/run-1011-fixes reason=ветка `card-gradient` поверх `point-b-case` (`d373fd7`, слита в main 15.12 — `c7c21ed`, #4) в том же дереве; основная копия остаётся на `main`
+- **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
+- **blockers:** none
+- **new_dependency:** none
+- **runtime_paths:** none reason=Ahrefs не вызывается: меняется только имя градиента внутри рисунка
+- **irreversible_surfaces:** none reason=схема базы и данные не меняются; карточка получает рисунки по HTTP при каждом открытии; собранные PDF не пересобираются, и дефекта в них не было
+- **model_surface:** n/a reason=модель не вызывается
+- **rule_enforcers:** n/a reason=model_surface не объявлена
+- **canon_drift_waiver:** no
+- **baseline_growth_waiver:** no
+- **waivers:** none
+- **observability:** 0 reason=видно сразу на карточке проекта; отдельного наблюдения не нужно
+- **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4

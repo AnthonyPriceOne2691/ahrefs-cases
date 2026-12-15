@@ -207,10 +207,13 @@ def _axis_marks(top: float) -> list[Mark]:
 
 
 def _gradient(subject: str) -> str:
-    """Заливка под первой кривой: от цвета метрики к цвету полотна."""
+    """Заливка под первой кривой: от цвета метрики к цвету полотна.
+
+    id — от метрики: карточка кладёт оба рисунка в один документ (Z76).
+    """
     color = SUBJECT_COLORS[subject]
     return (
-        '<linearGradient id="curve-fill" x1="0" y1="0" x2="0" y2="1">'
+        f'<linearGradient id="curve-fill-{subject}" x1="0" y1="0" x2="0" y2="1">'
         f'<stop offset="0%" stop-color="{color}" stop-opacity="1"/>'
         f'<stop offset="100%" stop-color="{SURFACE}" stop-opacity="1"/>'
         "</linearGradient>"
@@ -311,7 +314,7 @@ def _curve(
         base = _HEIGHT - _BOTTOM
         parts.append(
             f'<path d="{line} L{coords[-1][0]:.1f},{base:.1f} L{coords[0][0]:.1f},{base:.1f} Z" '
-            'fill="url(#curve-fill)" opacity="0.55"/>'
+            f'fill="url(#curve-fill-{item.subject})" opacity="0.55"/>'
         )
     # Ореол — две широкие полупрозрачные обводки: размытие фильтром WeasyPrint
     # не рисует, а тень линии нужна ровно для ощущения объёма.

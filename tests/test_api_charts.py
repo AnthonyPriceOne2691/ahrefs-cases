@@ -238,6 +238,35 @@ def test_two_charts_with_titles(client: TestClient) -> None:
     assert all(block["svg"].startswith("<svg") for block in blocks)
 
 
+def test_card_page_gives_each_chart_its_own_fill(client: TestClient) -> None:
+    """M218: на странице карточки заливка каждого графика — цвета его первой кривой.
+
+    Карточка встраивает оба рисунка в один документ, а браузер ищет `url(#…)`
+    по всему документу и берёт первое определение с этим id. Сравнение рисунков
+    по одному (тот же SVG у карточки и листа) такой коллизии не видит, поэтому
+    проверяется страница, собранная целиком.
+    """
+    from ahrefs_cases.export.charts import CHART_BLOCKS, SUBJECT_COLORS
+
+    blocks = _charts(client, WITH_VERDICT)
+    page = "".join(block["svg"] for block in blocks)
+    first_subject = {title: subjects[0] for title, subjects in CHART_BLOCKS}
+    assert len(blocks) == 2
+
+    for block in blocks:
+        fills = re.findall(r'fill="url\(#([^)]+)\)"', block["svg"])
+        assert len(fills) == 1
+        # Как браузер: первое определение с этим id во всей странице.
+        found = re.search(
+            rf'<linearGradient id="{re.escape(fills[0])}"[^>]*><stop[^>]*stop-color="([^"]+)"', page
+        )
+        assert found is not None
+        assert found.group(1) == SUBJECT_COLORS[first_subject[block["title"]]], block["title"]
+
+    ids = re.findall(r'<linearGradient id="([^"]+)"', page)
+    assert len(ids) == len(set(ids)) == len(blocks)
+
+
 def test_web_and_pdf_draw_the_same_picture(client: TestClient) -> None:
     """E2: рисунок из HTTP совпадает с рисунком PDF **до символа**.
 
