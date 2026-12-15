@@ -63,8 +63,15 @@ def _period(case: CaseData) -> str:
 
 
 def _growth(case: CaseData) -> str:
-    shown = [f"{change.label} {growth(change)}" for change in case.changes if change.grew]
-    return "; ".join(shown)
+    """Рост показателей; точка Б после конца работ — с хвостом «через K мес.» (Z75, M214).
+
+    K = 0 — точка Б на конце работ, как без сдвига: хвост ничего бы не сообщил.
+    """
+    shown = "; ".join(f"{change.label} {growth(change)}" for change in case.changes if change.grew)
+    end = case.after_end
+    if shown and end is not None and end.went > 0:
+        return f"{shown} — через {end.went} мес. после конца работ"
+    return shown
 
 
 def _screens(case: CaseData) -> str:

@@ -19,9 +19,11 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 
 from ahrefs_cases.cases.format import growth, in_rating_points, number, percent
-from ahrefs_cases.cases.model import SUBJECT_LABELS, CaseData, Change
+from ahrefs_cases.cases.model import SUBJECT_LABELS, AfterEnd, CaseData, Change
+from ahrefs_cases.collect.measurement import EndLimit
 from ahrefs_cases.storage._enums import Metric
 from ahrefs_cases.storage.geo import WORLDWIDE, countries
 
@@ -41,6 +43,22 @@ MONTHS_RU = (
 )
 """Месяцы словами: в дате «01.2025» число месяца попало бы в сверку наравне со
 значениями метрик и ослабило бы её — «01» совпало бы с чем угодно."""
+
+MONTHS_RU_FROM = (
+    "января",
+    "февраля",
+    "марта",
+    "апреля",
+    "мая",
+    "июня",
+    "июля",
+    "августа",
+    "сентября",
+    "октября",
+    "ноября",
+    "декабря",
+)
+"""Месяц после «с» — в родительном падеже: «с июля 2026 у сайта шла следующая кампания»."""
 
 _NUMBER_RE = re.compile(r"\d[\d  ]*(?:,\d+)?")
 
@@ -90,12 +108,28 @@ def _shift(case: CaseData) -> str:
             f"Первый месяц данных Ahrefs о сайте — {MONTHS_RU[first.month - 1]} {first.year}: "
             "рост посчитан от него, а не от старта работ."
         )
-    if shown.end != period.end:
+    if case.after_end is not None:
+        sentences.append(_after_end(case.after_end, shown.end))
+    elif shown.end < period.end:
         last = shown.end
         sentences.append(
             f"Работы ещё идут: рост посчитан по {MONTHS_RU[last.month - 1]} {last.year} включительно."
         )
     return " ".join(sentences)
+
+
+def _after_end(end: AfterEnd, last: date) -> str:
+    """По какой месяц посчитан рост и почему, когда точка Б после конца работ (Z75, M213, M214)."""
+    until = f"по {MONTHS_RU[last.month - 1]} {last.year} включительно"
+    if end.limit is EndLimit.TARGET:
+        return f"Рост посчитан через {end.asked} мес. после конца работ — {until}."
+    if end.next_start is not None:
+        start = end.next_start
+        return (
+            f"Рост посчитан {until}: с {MONTHS_RU_FROM[start.month - 1]} {start.year} "
+            "у сайта шла следующая кампания."
+        )
+    return f"{end.passed.capitalize()}: рост посчитан {until}."
 
 
 def _where(case: CaseData) -> str:
@@ -192,6 +226,12 @@ def allowed_numbers(case: CaseData) -> set[str]:
         str(case.shown.start.year),
         str(case.shown.end.year),
     ]
+    if case.after_end is not None:
+        # Месяцы после конца работ и год старта следующей кампании — числа структуры (Z75).
+        end = case.after_end
+        pieces.extend((str(end.asked), str(end.went)))
+        if end.next_start is not None:
+            pieces.append(str(end.next_start.year))
     for change in case.changes:
         pieces.extend((number(change.before), number(change.after), growth(change)))
     if case.work_volume is not None:

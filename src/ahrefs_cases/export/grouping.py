@@ -68,6 +68,21 @@ def period_start(month: date, grouping: Grouping) -> date:
     return date(month.year, month.month, 1)
 
 
+def cut_after(series: Sequence[CaseSeries], last: date | None) -> tuple[CaseSeries, ...]:
+    """Ряды по месяц `last` включительно: рисунок вердикта кончается его отрезком данных (L41).
+
+    Точка Б рисуется на последнем месяце оси, и месяц, купленный после вердикта, поставил бы
+    её на чужое место. `None` — окна точки Б нет (вердикта нет): ряды как есть.
+    """
+    if last is None:
+        return tuple(series)
+    cut = date(last.year, last.month, 1)
+    return tuple(
+        CaseSeries(subject=item.subject, points=tuple(p for p in item.points if p[0] <= cut))
+        for item in series
+    )
+
+
 def regroup(series: Sequence[CaseSeries], grouping: Grouping) -> tuple[CaseSeries, ...]:
     """Свернуть ряды к выбранному шагу. Помесячный шаг возвращает их как есть."""
     if grouping is Grouping.MONTH:

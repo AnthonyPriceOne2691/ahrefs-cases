@@ -207,6 +207,7 @@ async def project_charts(
     blocks = curve_blocks(
         chart_series(series),
         period_start=project.period_start,
+        period_end=project.period_end,
         window_a=_window(verdict.point_a if verdict else None, forward=True),
         window_b=_window(verdict.point_b if verdict else None, forward=False),
         # Полосы окон подписываются теми же числами, что стоят в таблице А → Б:

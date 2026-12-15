@@ -35,6 +35,7 @@ from ahrefs_cases.cases.model import (
     CASE_SUBJECTS,
     CHART_SUBJECTS,
     KW_TOTAL,
+    AfterEnd,
     CaseAttempt,
     CaseData,
     CaseOutcome,
@@ -121,12 +122,14 @@ def build_case(
     series: MetricSeries,
     *,
     geo_note: str | None = None,
+    after_end: AfterEnd | None = None,
 ) -> CaseData:
     """Структура кейса по одному проекту. Чистая функция: база уже прочитана.
 
     Серия здесь нужна только кривым: числа А → Б по-прежнему приходят из
     вердикта, и `_changes` серии не видит. `geo_note` — оговорка о стране рядов
-    (`storage.geo.rows_note`): она нужна тексту кейса, поэтому приходит до него.
+    (`storage.geo.rows_note`): она нужна тексту кейса, поэтому приходит до него;
+    `after_end` — точка Б после конца работ (Z75) — тоже.
     """
     changes = _changes(verdict)
     anonymized = not project.publishable
@@ -153,6 +156,7 @@ def build_case(
         target_mode=(project.target_mode or TargetMode.SUBDOMAINS).value,
         brief=dict(project.brief or {}),
         geo_note=geo_note,
+        after_end=after_end,
     )
     # Текст собирается по готовой структуре и сверяется с её числами: собрать
     # его раньше значило бы считать те же величины второй раз.
@@ -375,8 +379,15 @@ async def _attempt(
         return _mismatch(project, diverged, rows=verdict.source)
 
     note = rows_note(project.geo, await bought_countries(session, project.id, source))
+    # Конец измерения — тем же днём и той же соседней кампанией, что у сверки выше (Z75).
+    after_end = AfterEnd.measured(
+        project.period_end,
+        view.decided_on or date.max,
+        after_end_months=windows.point_b_after_end_months,
+        next_start=next_start,
+    )
     case = replace(
-        build_case(project, view, series, geo_note=note),
+        build_case(project, view, series, geo_note=note, after_end=after_end),
         screenshots=await load_screens(session, project.id),
     )
     return CaseAttempt(

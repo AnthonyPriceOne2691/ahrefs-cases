@@ -226,3 +226,39 @@ describe('состояния экрана', () => {
     expect(await screen.findByText(/нормализация.*не реализована/i)).toBeInTheDocument();
   });
 });
+
+describe('точка Б после конца работ (M215)', () => {
+  const shifted = (months: number) => ({
+    ...PAYLOAD,
+    windows: { ...PAYLOAD.windows, point_b_after_end_months: months },
+  });
+
+  it('M215: у версии со сдвигом на 3 — «через 3 мес. после конца работ»', async () => {
+    server({
+      'GET /api/auth/me': ME,
+      'GET /api/rulesets': { status: 200, body: [ruleset('2026-09-I', true, shifted(3))] },
+    });
+
+    showThresholds();
+    await openVersion();
+
+    expect(await screen.findByText('Точка Б стоит:')).toBeInTheDocument();
+    expect(screen.getByText('через 3 мес. после конца работ')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['без поля', PAYLOAD],
+    ['с 0', shifted(0)],
+  ])('M215: у версии %s точка Б — «на конце работ»', async (_name, payload) => {
+    server({
+      'GET /api/auth/me': ME,
+      'GET /api/rulesets': { status: 200, body: [ruleset('2026-09-I', true, payload)] },
+    });
+
+    showThresholds();
+    await openVersion();
+
+    expect(await screen.findByText('Точка Б стоит:')).toBeInTheDocument();
+    expect(screen.getByText('на конце работ')).toBeInTheDocument();
+  });
+});

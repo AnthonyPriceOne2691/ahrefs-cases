@@ -39,6 +39,7 @@ export interface Rules {
   endVsPeakMinPct: number | null;
   pointAMonths: number | null;
   pointBMonths: number | null;
+  pointBAfterEndMonths: number | null;
   baseline: string | null;
   preStartMonths: number | null;
   normalizeAfterMonths: number | null;
@@ -104,10 +105,20 @@ export function readRules(payload: Record<string, unknown>): Rules {
     endVsPeakMinPct: num(payload, 'guards', 'end_vs_peak_min_pct'),
     pointAMonths: num(payload, 'windows', 'point_a_months'),
     pointBMonths: num(payload, 'windows', 'point_b_months'),
+    pointBAfterEndMonths: num(payload, 'windows', 'point_b_after_end_months'),
     baseline: text(payload, 'windows', 'baseline'),
     preStartMonths: num(payload, 'windows', 'pre_start_baseline_months'),
     normalizeAfterMonths: num(payload, 'duration', 'normalize_after_months'),
   };
+}
+
+/**
+ * Где стоит точка Б (Z75): через N мес. после конца работ или на нём. Отсутствие поля и
+ * ноль — одно «на конце работ»: ноль выключенного сдвига числом не показывается.
+ */
+export function pointBPlace(afterEndMonths: number | null): string {
+  if (afterEndMonths === null || afterEndMonths === 0) return 'на конце работ';
+  return `через ${afterEndMonths} мес. после конца работ`;
 }
 
 /** База отсчёта словами: `period` и `pre_start` — внутренние значения, и на

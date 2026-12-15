@@ -15,13 +15,15 @@
 from __future__ import annotations
 
 import base64
+from datetime import date
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
 from ahrefs_cases import config
 from ahrefs_cases.cases.format import growth, number
-from ahrefs_cases.cases.model import CaseData
+from ahrefs_cases.cases.model import AfterEnd, CaseData
+from ahrefs_cases.collect.measurement import EndLimit
 from ahrefs_cases.export.ahrefs_links import report_links
 from ahrefs_cases.export.brief_sheet import EMPTY, brief_sections
 from ahrefs_cases.export.charts import SUBJECT_COLORS, curve_blocks
@@ -109,18 +111,30 @@ def render_html(case: CaseData, *, templates_dir: Path | None = None) -> str:
 def attribution(case: CaseData) -> str:
     """Подпись внизу листа: за какой отрезок показана динамика.
 
-    Отрезок данных — период работ: прежняя `ATTRIBUTION`. Короче — одна или две причины:
-    данные Ahrefs начинаются позже старта (сайт моложе периода), период ещё идёт.
+    Отрезок данных — период работ: прежняя `ATTRIBUTION`. Иначе — одна или две причины:
+    данные Ahrefs начинаются позже старта (сайт моложе периода), период ещё идёт, точка Б
+    после конца работ (Z75) — по какой месяц и почему.
     """
     shown, period = case.shown, case.period
     reasons = []
     if shown.start != period.start:
         reasons.append(LATE_START.format(start=period.start))
-    if shown.end != period.end:
+    if case.after_end is not None:
+        reasons.append(_after_end(case.after_end, shown.end))
+    elif shown.end < period.end:
         reasons.append(ONGOING)
     if not reasons:
         return ATTRIBUTION
     return f"Динамика показана {', и '.join(reasons)}."
+
+
+def _after_end(end: AfterEnd, last: date) -> str:
+    """Конец измерения после конца работ и что его поставило: цель версии, сегодня, кампания."""
+    if end.limit is EndLimit.TARGET:
+        return f"по {last:%m.%Y}: через {end.asked} мес. после конца работ"
+    if end.next_start is not None:
+        return f"по {last:%m.%Y}: с {end.next_start:%m.%Y} у сайта следующая кампания"
+    return f"по {last:%m.%Y}: {end.passed}"
 
 
 def screens(case: CaseData) -> list[dict[str, str]]:
@@ -149,6 +163,7 @@ def charts(case: CaseData) -> list[dict[str, str]]:
     return curve_blocks(
         case.series,
         period_start=case.period.start,
+        period_end=case.period.end,
         window_a=case.window_a,
         window_b=case.window_b,
         point_a={change.subject: change.delta.before for change in case.changes},

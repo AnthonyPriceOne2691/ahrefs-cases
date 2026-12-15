@@ -266,6 +266,8 @@ def test_web_and_pdf_draw_the_same_picture(client: TestClient) -> None:
             return curve_blocks(
                 chart_series(series),
                 period_start=date(2025, 2, 1),
+                # Конец работ — как у обработчика (Z75).
+                period_end=date(2025, 4, 1),
                 window_a=window_from(date(2025, 2, 1), 2, forward=True),
                 window_b=window_from(date(2025, 4, 1), 2, forward=False),
                 point_a=_point(verdict.point_a),
