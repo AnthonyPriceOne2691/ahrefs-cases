@@ -58,23 +58,27 @@
 
 ## Файлы
 
-| Файл | Что |
-|---|---|
-| `Dockerfile`, `deploy/nginx.conf` | пользователи, каталог тома, порт 8080 внутри |
-| `docker-compose.yml`, `.env.example` | заготовка, пределы, сети, секреты, две переменные |
-| `src/ahrefs_cases/storage/app_role.py`, `config/storage.py` | роль приложения, её пароль в типизированном конфиге |
-| `scripts/restore.sh`, `scripts/backup.sh` | права после восстановления |
-| `scripts/isolation_check.sh` | проверка поведением |
-| `tests/test_compose_isolation.py` | M219, M221 (состав сетей), M223 (проверка здоровья), M224, M225 — чтением компоуза |
-| `tests/test_app_role.py` | M222, M226 — на настоящей базе |
-| `tests/test_restore_grants.py` | M227 — порядок шагов восстановления |
-| `docs/PROD.md`, `docs/DEPLOY_REQUIREMENTS.md`, `docs/FINDINGS.md`, `knowledge/` | канон и инструкция |
+| Файл | Что | Поставка |
+|---|---|---|
+| `Dockerfile`, `deploy/nginx.conf` | пользователи, каталог тома, порт 8080 внутри | `isolation` |
+| `docker-compose.yml`, `.env.example` | роль, секреты, `APP_DB_PASSWORD` | `isolation-role` |
+| они же | заготовка, пределы, сети, `REDIS_PASSWORD` | `isolation` |
+| `src/ahrefs_cases/storage/app_role.py`, `config/storage.py` | роль приложения, её пароль в типизированном конфиге | `isolation-role` |
+| `scripts/restore.sh`, `scripts/backup.sh` | права после восстановления | `isolation-role` |
+| `scripts/isolation_check.sh`, `tests/test_isolation_check.py` | проверка поведением и её тест на заглушке | `isolation` |
+| `tests/test_compose_secrets.py` | M224, M225 — чтением компоуза | `isolation-role` |
+| `tests/test_compose_isolation.py` | M219, M221 (состав сетей), M223 (проверка здоровья) — чтением компоуза | `isolation` |
+| `tests/test_app_role.py` | M222, M226 — на настоящей базе | `isolation-role` |
+| `tests/test_restore_grants.py` | M227 — порядок шагов восстановления | `isolation-role` |
+| `docs/PROD.md`, `docs/DEPLOY_REQUIREMENTS.md`, `docs/FINDINGS.md`, `knowledge/` | канон и инструкция | обе, каждая своё |
 
 M220, M221, M223 и M227–M229 целиком проверяются на стенде: поднятый боевой компоуз, выкатка поверх томов прежней
 версии, откат.
 
-**Объём** — оценка: код и конфиги около 250 строк, тесты около 300, документы около 100; 15 файлов из 25, нетто около
-650 из 800. Меряется до первого коммита кода (L262).
+**Объём.** Оценка была 650 строк нетто из 800. Замер 15.12.2026 до первого коммита (L262): код с тестами целиком —
+846 без документов, больше порога. Поэтому поставок две, порядок — `isolation-role`, затем `isolation`: роль работает и
+без ограничений контейнеров, а `isolation` опирается на её компоуз. Запросов на слияние тоже два, второй — поверх
+первого; стенд и выкатка — общие.
 
 ## Rejected alternatives
 

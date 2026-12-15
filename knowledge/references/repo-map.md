@@ -7,7 +7,10 @@ tags: [repo, onboarding]
 generated:
   by: claude/agent
   at: 2026-09-11T21:00:00Z
-stale_after: 2026-12-10
+verified:
+  by: claude/agent
+  at: 2026-12-15T15:18:00Z
+stale_after: 2027-03-15
 implementation:
   - src/ahrefs_cases/api/main.py
   - src/ahrefs_cases/workers/main.py
@@ -21,15 +24,16 @@ implementation:
 
 | Что | Как запускается |
 |---|---|
-| Основная работа | `python scripts/run_collect.py <команда>`: `intake`, `collect`, `stage2`, `classify`, `recalc`, `preview`, `cases`, `render`, `pack`, `useradd`, `diagnose`, `explain`, `all` |
+| Основная работа | `python scripts/run_collect.py <команда>`: `intake`, `collect`, `stage2`, `classify`, `case-data`, `recalc`, `preview`, `cases`, `render`, `pack`, `useradd`, `diagnose`, `explain`, `all` |
 | Тесты | `.venv/bin/python -m pytest -q` — нужна дев-база Postgres. Медленные проверки поведения под маркером `slow` в обычный прогон не входят: `pytest -m slow` при поднятом стеке (восстановление бэкапа) |
-| Гейты формы | `.venv/bin/python -m pre_commit run --all-files` (27 хуков) |
+| Гейты формы | `.venv/bin/python -m pre_commit run --all-files` (30 хуков) |
 | Контур поставки | `python scripts/delivery_check.py [--diff-base REF]` |
 | Канон знаний | `python scripts/okf_validate.py`, `python scripts/okf_sync_gate.py --staged` |
 | API | `src/ahrefs_cases/api/main.py` — health, вход, люди, приём списка, проекты, бриф проекта, скриншоты, кейсы, расход, прогоны и смета, пороги, алерты |
 | Прод | `ssh prod.example`, каталог `/srv/ahrefs-cases` на общем сервере: обновление, откат, логи, люди, бэкап — `docs/PROD.md` |
+| База | приложение — под ролью `cases_app`: строки — да, схема — нет. Схему, роль и её права ведёт `migrate` под владельцем, при каждом запуске: `alembic upgrade head`, затем `storage/app_role.py` |
 | Алерты | Telegram (`config.alerts`: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`): упавшие прогоны объявляет реапер (`workers/failed_runs.py`, отметка «объявлено до» в Redis), сбой бэкапа — `scripts/backup.sh`, здоровье — `scripts/healthcheck.sh` из крона; `/api/alerts` — состояние для экрана, не доставка |
-| Бэкап | `scripts/backup.sh` (крон): локальная копия → внешняя, шифрованная gpg, в S3-совместимый бакет (`scripts/offsite_push.sh`) → при любом сбое алерт в Telegram (`scripts/notify.sh`); обратно — `scripts/offsite_fetch.sh` и `scripts/restore.sh`. Настройки — `OFFSITE_*`, `TELEGRAM_*` в `.env` |
+| Бэкап | `scripts/backup.sh` (крон): локальная копия → внешняя, шифрованная gpg, в S3-совместимый бакет (`scripts/offsite_push.sh`) → при любом сбое алерт в Telegram (`scripts/notify.sh`); обратно — `scripts/offsite_fetch.sh` и `scripts/restore.sh` (база пересоздаётся, `migrate` доводит схему и возвращает роли права). Настройки — `OFFSITE_*`, `TELEGRAM_*` в `.env` |
 
 # Где что лежит
 
@@ -47,7 +51,7 @@ implementation:
 | `src/ahrefs_cases/workers/` | очередь (`inline`/`redis`) и фоновые задачи | аргументы задач — простые значения: задача уезжает в другой процесс |
 | `src/ahrefs_cases/export/` | HTML-шаблон, графики, PDF и ZIP | **выше** `cases`: рендер знает структуру, кейс о рендере — нет |
 | `templates/` | `case.html.j2` — печатный лист и веб-карточка одновременно | коммитится: тест на него стоять обязан (L21) |
-| `src/ahrefs_cases/storage/` | модели и сессия | ничего не решает |
+| `src/ahrefs_cases/storage/` | модели, сессия, файлы скриншотов, роль приложения в базе | ничего не решает |
 | `src/ahrefs_cases/logs/` | настройка логирования: форматы и `run_id` прогона | поля из `extra` обязаны дожить до вывода — гейт `unstructured-log` судит только место вызова |
 | `src/ahrefs_cases/config/` | типизированные настройки | **единственное место `os.getenv`** |
 | `delivery/` | контур поставки: активная, архив, уроки | вне предохранителей размера |
@@ -175,4 +179,4 @@ Linux и macOS. SQLAlchemy — 2.1 (`>=2.1,<2.2`, с 08.10.2026): DISTINCT ON с
 # Related
 
 - [../engineering/index.md](../engineering/index.md)
-- Уроки о том, как мы работаем: `delivery/archive/INDEX.md` (L1–L34).
+- Уроки о том, как мы работаем: `delivery/archive/INDEX.md`.

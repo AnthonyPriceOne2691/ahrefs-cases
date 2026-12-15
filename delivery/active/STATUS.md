@@ -1,11 +1,11 @@
 # Active delivery status
 
-- **slug:** isolation
+- **slug:** isolation-role
 - **stack:** delivery@2.00, cqg@2.55, okf@1.19
 - **stack-selftest:** external (~/Documents/Prepare) — вариант D; постоянное объявление в `delivery/STACK-ACCEPTANCE.md`
 - **class:** M
 - **kind:** feature
-- **repro_test:** n/a reason=не дефект: меняются умолчания боевого компоуза; приёмка — M219–M229
+- **repro_test:** n/a reason=не дефект: меняются умолчания боевого компоуза; приёмка — M222, M224–M227 (остальные примеры спеки — поставка `isolation`)
 - **diagnosis:** n/a reason=не дефект
 - **phase:** implement
 - **builder:** agent:claude
@@ -14,20 +14,20 @@
 - **human_ok_plan:** yes at=2026-12-15T18:04 by=human:anthony reason=план подписан вместе с примерами на коммите `6608c9d`
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
-- **artifact_oracle:** scripts/isolation_check.sh reason=поведение поднятых контейнеров, а не текст компоуза: пользователь, запись, сеть, Redis, роль базы, окружение (M220–M223, M225); стенд — боевой компоуз поверх томов прежней версии, PDF того же кейса и откат (M227–M229)
+- **artifact_oracle:** стенд боевого компоуза поверх томов прежней версии reason=поведение поднятого сервиса, а не текст компоуза: весь путь под `cases_app`, окружение контейнеров, восстановление копии прежней версии (M222, M225, M227)
 - **ci-oracles:** tooling
-- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `isolation` от `main` (`72fad56`); основная копия остаётся на `main`
+- **worktree:** .claude/worktrees/run-1011-fixes reason=класс M (§5.1); ветка `isolation-role` от `main` (`72fad56`); поставка `isolation` — веткой поверх неё; основная копия остаётся на `main`
 - **hooks:** claude (права из delivery/CONSTITUTION.md в .claude/settings.json)
 - **blockers:** none
 - **new_dependency:** none
-- **runtime_paths:** none reason=новых сетевых путей нет: у базы, очереди и веб-сервера их становится меньше; Ahrefs не вызывается
-- **irreversible_surfaces:** none reason=схема базы и данные не меняются; роль приложения и её права снимаются одной командой, владелец файлов тома возвращается тем же шагом, прежняя версия читает их и так; машину меняет выкатка по отдельному слову владельца, с откатом
+- **runtime_paths:** none reason=новых сетевых путей нет: приложение ходит в ту же базу под другой ролью; Ahrefs не вызывается
+- **irreversible_surfaces:** none reason=схема базы и данные не меняются; роль приложения и её права снимаются одной командой, прежней версии они не мешают; машину меняет выкатка по отдельному слову владельца, с откатом
 - **model_surface:** n/a reason=модель не вызывается
 - **rule_enforcers:** n/a reason=model_surface не объявлена
 - **canon_drift_waiver:** no
 - **baseline_growth_waiver:** no
 - **waivers:** none
 - **observability:** 1
-- **observe_signal:** на проде неделю после выкатки: шесть из шести healthy, в журналах нет отказов прав (`permission denied`, `Read-only file system`, `NOAUTH`), контейнеры не перезапускались из-за памяти, ночной бэкап снят
+- **observe_signal:** на проде неделю после выкатки: в журналах api, worker и reaper нет `permission denied`, `migrate` кончает строкой `app_role_ready`, ночной бэкап снят
 - **observe_until:** 2027-01-15
 - **circuit_breakers:** defaults from AGENT_DELIVERY_HARNESS.md §3.4
