@@ -7,11 +7,11 @@
 - **kind:** feature
 - **repro_test:** n/a reason=не дефект: меняются умолчания боевого компоуза; приёмка — M219–M229
 - **diagnosis:** n/a reason=не дефект
-- **phase:** plan
+- **phase:** implement
 - **builder:** agent:claude
 - **verifier:** human:anthony
-- **human_ok_spec:** no
-- **human_ok_plan:** no
+- **human_ok_spec:** yes at=2026-12-15T18:04 by=human:anthony reason=примеры M219–M229 подписаны в тексте спеки на коммите `6608c9d`, до кода; слово владельца — в чате сессии агента
+- **human_ok_plan:** yes at=2026-12-15T18:04 by=human:anthony reason=план подписан вместе с примерами на коммите `6608c9d`
 - **shape-oracles:** cqg-deployed
 - **behavior-oracles:** tests-present
 - **artifact_oracle:** scripts/isolation_check.sh reason=поведение поднятых контейнеров, а не текст компоуза: пользователь, запись, сеть, Redis, роль базы, окружение (M220–M223, M225); стенд — боевой компоуз поверх томов прежней версии, PDF того же кейса и откат (M227–M229)
