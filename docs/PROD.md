@@ -77,6 +77,7 @@ docker compose build
 docker compose up -d        # migrate отработает раньше api: схема, затем роль приложения
 docker compose ps           # api healthy, worker и web Up, migrate Exited (0)
 curl -s http://127.0.0.1:8091/api/health   # status ok; migration — голова alembic
+scripts/isolation_check.sh  # «не прошло 0» — ниже, «Изоляция»
 ```
 
 Простой — время пересборки, минуты. Сборка идёт на самой машине: ресурсов на
@@ -94,6 +95,7 @@ curl -s http://127.0.0.1:8091/api/health   # status ok; migration — голов
 |---|---|---|
 | `POSTGRES_PASSWORD` | пароль владельца базы `cases` | **только hex** (`openssl rand -hex 24`): он вставляется в DSN, и `@/:` его ломают. Нужен базе и `migrate`, приложение его не видит. Правкой файла не меняется — база помнит пароль с первого запуска |
 | `APP_DB_PASSWORD` | пароль роли приложения `cases_app` | только hex, от 32 знаков (`openssl rand -hex 24`). Меняется правкой файла и `docker compose up -d`: роль и права заново выдаёт `migrate` |
+| `REDIS_PASSWORD` | пароль очереди | только hex (`openssl rand -hex 24`): он вставляется в адрес Redis. Меняется правкой файла и `docker compose up -d` |
 | `JWT_SECRET` | подпись токенов входа | `openssl rand -hex 32`. Смена разлогинивает всех |
 | `WEB_PORT` | `8091` | порт на петле; `WEB_BIND` по умолчанию `127.0.0.1` |
 | `LOG_FORMAT` | `json` | поля `run_id` и прочие из `extra` видны в логах |
@@ -128,6 +130,35 @@ curl -s http://127.0.0.1:8091/api/health   # status ok; migration — голов
 `permission denied for table …` в журнале api или воркера — права не выданы.
 Смотреть `docker compose logs migrate`: последняя строка — `app_role_ready`, а
 `app_role_refused` называет причину. После правки — `docker compose up -d`.
+
+## Изоляция
+
+Машина общая, поэтому каждый контейнер ограничен компоузом: процесс не root, прав
+ядра нет и повысить их нельзя, файловая система — только на чтение, есть пределы
+памяти, процессора и числа процессов. Писать можно в `/tmp` (он в памяти) и в
+свой том. База и очередь — в сети `data` без выхода в интернет, web в неё не
+входит; очередь отвечает только с паролем.
+
+```bash
+scripts/isolation_check.sh   # после выкатки и после правки docker-compose.yml
+```
+
+Проверяет поведение поднятого стека, ничего не меняет и units не тратит. Строки
+«НЕТ …» называют, что не так, и тогда код выхода — 1.
+
+- **Том артефактов** принадлежит пользователю `10001`. Файл, положенный туда под
+  root, сервис не перезапишет, а проверка покраснеет. Вернуть владельца:
+  ```bash
+  docker run --rm --network none --user 0 -v ahrefs-cases_casedata:/app/data \
+    --entrypoint chown ahrefs-cases-api -R 10001:10001 /app/data
+  ```
+- **Память.** Процесс контейнера, вышедшего за предел (`mem_limit`, `/tmp`
+  считается туда же), останавливает ядро, а докер поднимает контейнер снова.
+  Узнать: `journalctl -k --since -24h | grep oom-kill` — в строке номер контейнера;
+  сколько раз поднимался — `docker inspect --format '{{.RestartCount}}'
+  ahrefs-cases-worker-1`.
+- **`docker compose exec`** входит пользователем сервиса: поставить пакет или
+  поправить код внутри контейнера нельзя — только новым образом.
 
 ## Воронка из консоли
 
@@ -367,7 +398,7 @@ systemctl reload nginx` → `certbot --nginx -d <новое имя> --redirect`.
    /srv/ahrefs-cases` и та же строка `core.sshCommand` в `git config` клона.
 2. `.env` из таблицы выше: секреты генерировать **на сервере**, `chmod 600`.
 3. `docker compose build && docker compose up -d`; `curl
-   http://127.0.0.1:8091/api/health`.
+   http://127.0.0.1:8091/api/health`; `scripts/isolation_check.sh`.
 4. Пороги: `docker compose exec api python scripts/run_collect.py classify` —
    Ahrefs не трогает, на пустой базе засевает версию по умолчанию. Без неё
    экран проектов отвечает `503` «нет активной версии порогов». Код выхода 1

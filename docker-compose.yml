@@ -4,7 +4,13 @@
 #   • исходники **не монтируются**: образ и есть то, что работает;
 #   • фронт — собранные файлы, отданные nginx, а не dev-сервер с исходниками;
 #   • API без `--reload`;
-#   • база и очередь наружу не опубликованы: к ним ходят только из сети докера;
+#   • база и очередь наружу не опубликованы и живут в своей сети без выхода в
+#     интернет: к ним ходят api, worker, reaper и migrate, а web их не видит;
+#   • машина общая с другими сервисами, поэтому каждый контейнер — не root, без
+#     прав ядра, с файловой системой только на чтение и с пределами памяти,
+#     процессора и процессов (Z78). Новый сервис без этого роняет
+#     `tests/test_compose_isolation.py`; поведение поднятого стека проверяет
+#     `scripts/isolation_check.sh`;
 #   • **ни одного значения секрета в этом файле** — он едет в git и на сервер.
 #     Значения приходят из окружения (`.env` рядом, `env_file` или экспорт в
 #     оболочке). Запись `${VAR:?...}` означает: нет переменной — компоуз не
@@ -19,7 +25,7 @@ x-backend-env: &backend-env
   # Роль приложения, а не владелец базы: строки — да, схема и сервер — нет. Роль
   # и её права выдаёт `migrate` (`storage/app_role.py`).
   DATABASE_URL: postgresql+asyncpg://cases_app:${APP_DB_PASSWORD:?нужен APP_DB_PASSWORD — пароль роли приложения}@postgres:5432/cases
-  REDIS_URL: redis://redis:6379/0
+  REDIS_URL: redis://:${REDIS_PASSWORD:?нужен REDIS_PASSWORD — без него очередь открыта всем в сети}@redis:6379/0
   JWT_SECRET: ${JWT_SECRET:?нужен JWT_SECRET — без него токены не подписать}
   AHREFS_PROVIDER: ${AHREFS_PROVIDER:-fixture}
   AHREFS_API_KEY: ${AHREFS_API_KEY:-}
@@ -48,10 +54,26 @@ x-backend-env-file: &backend-env-file
   - path: .env
     required: false
 
+# Общее для всех семи сервисов. Писать контейнер может в свой том и в tmpfs;
+# tmpfs живёт в памяти и считается в предел контейнера.
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
 services:
   postgres:
+    <<: *hardened
     image: postgres:16-alpine
+    # Пользователь образа, по имени. Под root входной скрипт сам сменил бы
+    # пользователя и владельца файлов — на это нужны права, которых больше нет.
+    user: postgres
     restart: unless-stopped
+    mem_limit: 1536m
+    cpus: 2
+    pids_limit: 200
+    tmpfs: ["/tmp:mode=1777,size=64m", "/var/run/postgresql:mode=1777,size=1m"]
+    networks: [data]
     environment:
       POSTGRES_USER: cases
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?нужен POSTGRES_PASSWORD}
@@ -65,17 +87,38 @@ services:
       retries: 10
 
   redis:
+    <<: *hardened
     image: redis:7-alpine
+    user: redis
     restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 50
+    networks: [data]
+    environment:
+      # Имя — то, что redis-cli читает сам: проверка здоровья входит с паролем.
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?нужен REDIS_PASSWORD — без него очередь открыта всем в сети}
+    # Пароль уходит серверу конфигом через stdin, а не ключом `--requirepass`:
+    # строку запуска показывают `docker ps` и список процессов машины.
+    command:
+      - sh
+      - -c
+      - |
+        exec redis-server - <<CONF
+        requirepass $$REDISCLI_AUTH
+        CONF
     volumes:
       - redisdata:/data
+    # Ждём слово, а не код выхода: `redis-cli ping`, которому отказали в доступе,
+    # печатает NOAUTH и выходит с нулём — проверка была бы зелёной всегда.
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
       interval: 10s
       timeout: 5s
       retries: 10
 
   migrate:
+    <<: *hardened
     build:
       context: .
       dockerfile: Dockerfile
@@ -89,11 +132,17 @@ services:
       DATABASE_URL: postgresql+asyncpg://cases:${POSTGRES_PASSWORD:?нужен POSTGRES_PASSWORD}@postgres:5432/cases
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?нужен APP_DB_PASSWORD — пароль роли приложения}
     restart: "no"
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 100
+    tmpfs: ["/tmp:mode=1777,size=64m"]
+    networks: [data]
     depends_on:
       postgres:
         condition: service_healthy
 
   api:
+    <<: *hardened
     build:
       context: .
       dockerfile: Dockerfile
@@ -102,6 +151,12 @@ services:
     env_file: *backend-env-file
     environment: *backend-env
     restart: unless-stopped
+    mem_limit: 1024m
+    cpus: 2
+    pids_limit: 200
+    # В /tmp собирается ZIP выборки и ложатся загрузки больше мегабайта.
+    tmpfs: ["/tmp:mode=1777,size=256m"]
+    networks: [data, default]
     volumes:
       # Артефакты кейсов переживают пересоздание контейнера: PDF и ZIP собраны
       # за units заказчика, и терять их при обновлении образа нельзя.
@@ -125,6 +180,7 @@ services:
         condition: service_completed_successfully
 
   worker:
+    <<: *hardened
     build:
       context: .
       dockerfile: Dockerfile
@@ -133,6 +189,13 @@ services:
     env_file: *backend-env-file
     environment: *backend-env
     restart: unless-stopped
+    # Выше предела воркер убьёт ядро, посреди платного прогона тоже: прогон закроет
+    # реапер, собранное останется. Поэтому предел — не меньше двух замеренных пиков.
+    mem_limit: 1536m
+    cpus: 2
+    pids_limit: 200
+    tmpfs: ["/tmp:mode=1777,size=256m"]
+    networks: [data, default]
     volumes:
       - casedata:/app/data
     # Жив ли воркер с точки зрения очереди: зарегистрирован и отметка свежая
@@ -156,6 +219,7 @@ services:
     # Закрывает прогоны, чью задачу убили (выкатка, память), и снимает замок
     # «один активный». Отдельным процессом с тикером: воркер свою смерть не
     # разберёт, а API — не место для фоновой работы (`workers/reaper.py`).
+    <<: *hardened
     build:
       context: .
       dockerfile: Dockerfile
@@ -164,6 +228,12 @@ services:
     env_file: *backend-env-file
     environment: *backend-env
     restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 100
+    # Отметка «проход был» лежит в /tmp — по ней судит проверка здоровья ниже.
+    tmpfs: ["/tmp:mode=1777,size=16m"]
+    networks: [data, default]
     healthcheck:
       test: ["CMD", "python", "-m", "ahrefs_cases.workers.reaper", "--check"]
       interval: 60s
@@ -179,11 +249,19 @@ services:
         condition: service_completed_successfully
 
   web:
+    <<: *hardened
     build:
       context: .
       dockerfile: Dockerfile
       target: web
     restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 100
+    # Сюда nginx пишет свой pid и временные файлы запросов.
+    tmpfs: ["/run:mode=1777,size=1m", "/var/cache/nginx:mode=1777,size=64m"]
+    # Только обычная сеть: база и очередь веб-серверу не нужны и не видны.
+    networks: [default]
     ports:
       # Только петля: 80 и 443 на сервере держит nginx хоста (TLS, пароль
       # прокси, потолок частоты входа — `deploy/proxy/ahrefs-cases.conf`).
@@ -191,11 +269,11 @@ services:
       # стал бы доступен снаружи без TLS и без прокси, а файрвол показывал
       # бы, что открыты только 22/80/443. Порт — свой у каждого сервиса на
       # машине (на общем сервере 8091, `docs/PROD.md`).
-      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:80"
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080"
     # Оболочка и путь к API через себя же: 502 от устаревшего адреса api
     # (или лежащий api) делает web unhealthy сам, а не только жалобой снаружи.
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ && wget -q --spider http://127.0.0.1/api/health"]
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/ && wget -q --spider http://127.0.0.1:8080/api/health"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -203,6 +281,13 @@ services:
     depends_on:
       api:
         condition: service_healthy
+
+networks:
+  # `internal` — без маршрута наружу: отсюда ничего не уходит в интернет, и порт
+  # базы или очереди отсюда не опубликовать даже по ошибке.
+  data:
+    internal: true
+  default: {}
 
 volumes:
   pgdata:

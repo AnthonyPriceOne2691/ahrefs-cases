@@ -15,7 +15,7 @@ import yaml
 _ROOT = Path(__file__).resolve().parents[1]
 _TEXT = (_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
 _SERVICES: dict[str, dict[str, Any]] = yaml.safe_load(_TEXT)["services"]
-_PASSWORDS = {"POSTGRES_PASSWORD", "APP_DB_PASSWORD", "JWT_SECRET"}
+_PASSWORDS = {"POSTGRES_PASSWORD", "APP_DB_PASSWORD", "REDIS_PASSWORD", "JWT_SECRET"}
 
 
 def test_a_missing_password_stops_compose_and_names_itself() -> None:
