@@ -196,7 +196,7 @@ def test_gradient_stops_are_opaque() -> None:
     """E8: `stop-opacity` меньше единицы гасит заливку в PDF целиком (L43)."""
     svg = curves_svg([_series("org_traffic", [10.0, 20.0, 30.0])], period_start=START)
 
-    assert 'fill="url(#curve-fill)"' in svg
+    assert 'fill="url(#curve-fill-org_traffic)"' in svg
     assert svg.count('stop-opacity="1"') == 2
     assert SUBJECT_COLORS["org_traffic"] in svg
 
