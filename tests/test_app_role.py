@@ -182,6 +182,7 @@ def test_the_migrate_step_sets_the_role_up_or_says_why_not(
     """M226: шаг `migrate` с негодным паролем отказывает словами — и не называет сам пароль."""
     monkeypatch.setattr(app_role, "setup_logging", lambda: None)
     caplog.set_level("INFO")
+    caplog.set_level("INFO", logger="sqlalchemy.engine")  # и тексты запросов
 
     monkeypatch.setattr(config.storage, "app_db_password", SecretStr("with@sign"))
     assert app_role.main(_ROLE) == 1
@@ -194,6 +195,7 @@ def test_the_migrate_step_sets_the_role_up_or_says_why_not(
     finally:
         asyncio.run(_drop_role())
     said = " ".join(str(record.__dict__) for record in caplog.records)
+    assert "SCRAM-SHA-256$" in said, "запросов в журнале не видно — искать в нём нечего"
     assert "with@sign" not in said and _FIRST not in said
 
 

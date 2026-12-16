@@ -94,6 +94,7 @@ def _tables_in(db: str) -> set[str]:
 @pytest.mark.slow
 @pytest.mark.usefixtures("_scratch_db")
 def test_the_dump_actually_restores(tmp_path: Path) -> None:
+    """M227: дамп `backup.sh` ложится в пустую базу целиком и без жалоб."""
     made = subprocess.run(
         ["bash", str(_ROOT / "scripts" / "backup.sh")],
         cwd=_ROOT,
