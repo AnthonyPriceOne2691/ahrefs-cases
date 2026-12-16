@@ -29,7 +29,8 @@ case "$*" in
   *"nc -z -w 3 1.1.1.1 443") is db-goes-out && exit 0 || exit 1 ;;
   *"touch /app/src/"* | *"touch /etc/"* | *"not-the-password"*) exit 1 ;;
   *"web nc -z -w 3 redis 6379") exit 1 ;;
-  *"unset REDISCLI_AUTH"*) is open-queue && echo PONG || echo 'NOAUTH Authentication required.' ;;
+  *"unset REDISCLI_AUTH"*)
+    is open-queue && echo PONG || { echo 'NOAUTH Authentication required.'; exit 1; } ;;
   *'$POSTGRES_PASSWORD'*) is secrets && exit 1 || exit 0 ;;
 esac
 """

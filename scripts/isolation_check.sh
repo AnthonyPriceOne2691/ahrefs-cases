@@ -104,7 +104,9 @@ cannot "база ↛ интернет" postgres nc -z -w 3 1.1.1.1 443
 can "воркер → Ahrefs (только соединение)" worker python -c "$PY_CONNECT" api.ahrefs.com 443
 
 can "api → очередь с паролем" api python -c "$PY_REDIS"
-inside redis sh -c 'unset REDISCLI_AUTH; redis-cli ping' | grep -q '^NOAUTH'
+# По слову, а не по коду выхода: каким кодом `redis-cli` отвечает на отказ, решает его версия.
+said="$(inside redis sh -c 'unset REDISCLI_AUTH; redis-cli ping')"
+grep -q '^NOAUTH' <<< "$said"
 verdict "очередь без пароля отвечает NOAUTH" $?
 cannot "здоровье очереди с чужим паролем не зелёное" redis \
   sh -c 'export REDISCLI_AUTH=not-the-password; redis-cli ping | grep -qx PONG'
