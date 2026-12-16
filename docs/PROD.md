@@ -225,8 +225,9 @@ docker inspect --format '{{json .State.Health}}' ahrefs-cases-worker-1
 */5 * * * * root cd /srv/ahrefs-cases && BACKUP_DIR=/srv/backups/ahrefs-cases scripts/healthcheck.sh >> /var/log/ahrefs-cases-health.log 2>&1
 ```
 
-Последнее состояние — `/var/lib/ahrefs-cases/health.state` (`ok` или список бед); журнал —
-`/var/log/ahrefs-cases-health.log`, строка на тик. Канал не настроен — алерты
+Журнал — `/var/log/ahrefs-cases-health.log`, строка на тик. Последняя смена состояния —
+`/var/lib/ahrefs-cases/health.state` (`ok` или список бед); пока беды не было ни разу,
+этого файла нет. Канал не настроен — алерты
 пишутся в журналы с пометкой «НЕ отправлен»; пара `TELEGRAM_*` задана наполовину —
 реапер пишет ошибку `alerts_half_configured` на старте, сервис работает.
 
