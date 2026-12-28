@@ -14,15 +14,19 @@ HTML при этом единственный источник, из котор�
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 from threading import Barrier
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
 import pytest
+from PIL import Image
 from tests.sheet_pages import sheet_pages
 
 from ahrefs_cases.cases.format import percent
@@ -390,6 +394,67 @@ def test_template_may_not_reach_the_network(tmp_path: Path) -> None:
 
     with pytest.raises(pdf_renderer.NetworkAccessDeniedError):
         pdf_renderer.render_pdf(_case(), output_dir=tmp_path, templates_dir=templates)
+
+
+def test_pdf_rejects_extra_character_in_valid_png_base64(tmp_path: Path) -> None:
+    """Лишний символ в кодировке целого PNG должен остановить сборку PDF."""
+    buffer = BytesIO()
+    Image.new("RGB", (32, 32), color="blue").save(buffer, format="PNG")
+    png = buffer.getvalue()
+    encoded = base64.b64encode(png).decode("ascii")
+    damaged = encoded[:8] + "!" + encoded[8:]
+    assert base64.b64decode(damaged, validate=False) == png
+
+    def template(name: str, payload: str) -> Path:
+        directory = tmp_path / name
+        directory.mkdir()
+        html = f'<html><body><img src="data:image/png;base64,{payload}"></body></html>'
+        (directory / "case.html.j2").write_text(html, encoding="utf-8")
+        return directory
+
+    case = _case()
+    control = pdf_renderer.render_pdf(
+        case, output_dir=tmp_path / "control", templates_dir=template("valid", encoded)
+    )
+    content = control.path.read_bytes()
+    assert content.startswith(b"%PDF-")
+    assert content.rstrip().endswith(b"%%EOF")
+
+    output = tmp_path / "output"
+    output.mkdir()
+    invalid = template("invalid", damaged)
+    with pytest.raises(pdf_renderer.NetworkAccessDeniedError, match="скрин") as caught:
+        pdf_renderer.render_pdf(case, output_dir=output, templates_dir=invalid)
+    assert isinstance(caught.value.__cause__, binascii.Error)
+    assert not list(output.iterdir())
+    assert control.path.read_bytes() == content
+
+
+def test_pdf_directory_at_requested_name_keeps_contents_and_uses_second_name(
+    tmp_path: Path,
+) -> None:
+    """Каталог с именем PDF сохраняется вместе со всеми вложенными файлами."""
+    case = _case(domain="directory.example", version=1)
+    directory = tmp_path / "output"
+    occupied = directory / "directory.example — Кейс v1.pdf"
+    occupied.mkdir(parents=True)
+    marker = occupied / "marker.txt"
+    marker.write_bytes(b"keep-directory-contents")
+    numbered = directory / "directory.example — Кейс v1 (2).pdf"
+    reference = pdf_renderer.render_pdf(case, output_dir=tmp_path / "control")
+
+    rendered = pdf_renderer.render_pdf(case, output_dir=directory)
+
+    assert rendered.path == numbered
+    assert numbered.is_file()
+    content = numbered.read_bytes()
+    assert content.startswith(b"%PDF-")
+    assert content.rstrip().endswith(b"%%EOF")
+    assert content == reference.path.read_bytes()
+    assert occupied.is_dir()
+    assert set(occupied.iterdir()) == {marker}
+    assert marker.read_bytes() == b"keep-directory-contents"
+    assert set(directory.iterdir()) == {occupied, numbered}
 
 
 def test_second_case_of_the_same_niche_does_not_overwrite_the_first(tmp_path: Path) -> None:
