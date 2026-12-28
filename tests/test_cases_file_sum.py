@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import tempfile
@@ -46,6 +47,15 @@ def temporary_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     directory.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(directory))
     return directory
+
+
+async def _read_artifact(artifact: CaseArtifact) -> bytes:
+    return await asyncio.to_thread(Path(artifact.path).read_bytes)
+
+
+async def _assert_clean(directory: Path) -> None:
+    entries = await asyncio.to_thread(lambda: list(directory.iterdir()))
+    assert entries == []
 
 
 async def _download(url: str, *artifacts: CaseArtifact) -> Response:
@@ -98,8 +108,8 @@ async def test_intact_pdf_uses_checksum_outside_event_loop(
     assert artifact.filename in response.headers["content-disposition"]
     assert len(calls) == 1
     assert loop_thread not in calls
-    assert not list(temporary_files.iterdir())
-    assert Path(artifact.path).read_bytes() == _ORIGINAL
+    await _assert_clean(temporary_files)
+    assert await _read_artifact(artifact) == _ORIGINAL
 
 
 @pytest.mark.parametrize("damaged", [_ORIGINAL[:9], _REPLACEMENT], ids=["truncated", "replaced"])
@@ -108,12 +118,12 @@ async def test_changed_pdf_is_rejected(
 ) -> None:
     assert len(_REPLACEMENT) == len(_ORIGINAL)
     artifact = _artifact(tmp_path, 51, _ORIGINAL)
-    Path(artifact.path).write_bytes(damaged)
+    await asyncio.to_thread(Path(artifact.path).write_bytes, damaged)
     response = await _download(_SINGLE, artifact)
     _check_conflict(response, caplog, 51)
     assert str(tmp_path) not in response.text
-    assert Path(artifact.path).read_bytes() == damaged
-    assert not list(temporary_files.iterdir())
+    assert await _read_artifact(artifact) == damaged
+    await _assert_clean(temporary_files)
 
 
 async def test_selection_rejects_one_corrupt_pdf_and_removes_archive(
@@ -121,13 +131,13 @@ async def test_selection_rejects_one_corrupt_pdf_and_removes_archive(
 ) -> None:
     first = _artifact(tmp_path, 51, _ORIGINAL)
     second = _artifact(tmp_path, 52, _REPLACEMENT)
-    Path(second.path).write_bytes(_ORIGINAL)
+    await asyncio.to_thread(Path(second.path).write_bytes, _ORIGINAL)
     response = await _download(_SELECTION, first, second)
     _check_conflict(response, caplog, 52)
     assert str(tmp_path) not in response.text
-    assert not list(temporary_files.iterdir())
-    assert Path(first.path).read_bytes() == _ORIGINAL
-    assert Path(second.path).read_bytes() == _ORIGINAL
+    await _assert_clean(temporary_files)
+    assert await _read_artifact(first) == _ORIGINAL
+    assert await _read_artifact(second) == _ORIGINAL
 
 
 async def test_intact_selection_checks_each_pdf_in_worker_and_cleans_up(
@@ -154,7 +164,7 @@ async def test_intact_selection_checks_each_pdf_in_worker_and_cleans_up(
         assert archive.namelist() == [first.filename, second.filename]
         assert archive.read(first.filename) == _ORIGINAL
         assert archive.read(second.filename) == _REPLACEMENT
-    assert not list(temporary_files.iterdir())
+    await _assert_clean(temporary_files)
 
 
 @pytest.mark.parametrize("url", [_SINGLE, _SELECTION])
@@ -163,11 +173,11 @@ async def test_missing_pdf_still_returns_404(
 ) -> None:
     first = _artifact(tmp_path, 51, _ORIGINAL)
     second = _artifact(tmp_path, 52, _REPLACEMENT)
-    Path(first.path).unlink()
+    await asyncio.to_thread(Path(first.path).unlink)
     response = await _download(url, first, second)
     assert response.status_code == 404
     assert str(tmp_path) not in response.text
-    assert not list(temporary_files.iterdir())
+    await _assert_clean(temporary_files)
 
 
 @pytest.mark.parametrize("url", [_SINGLE, _SELECTION])
@@ -187,11 +197,11 @@ async def test_source_replaced_after_checksum_cannot_change_response(
     monkeypatch.setattr(store, "checksum", replace_after_check)
     response = await _download(url, first, second)
     assert response.status_code == 200
-    assert Path(first.path).read_bytes() == _REPLACEMENT
+    assert await _read_artifact(first) == _REPLACEMENT
     if url == _SINGLE:
         assert response.content == _ORIGINAL
     else:
         with ZipFile(BytesIO(response.content)) as archive:
             assert archive.read(first.filename) == _ORIGINAL
             assert archive.read(second.filename) == _REPLACEMENT
-    assert not list(temporary_files.iterdir())
+    await _assert_clean(temporary_files)
