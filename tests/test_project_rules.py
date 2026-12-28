@@ -32,14 +32,18 @@ def _broad(kind: ast.expr | None) -> bool:
 
 
 def _imports_logging(statements: list[ast.stmt]) -> bool:
-    for statement in statements:
-        if isinstance(statement, ast.Import):
-            if any(alias.name.split(".")[0] == "logging" for alias in statement.names):
-                return True
-        elif isinstance(statement, ast.ImportFrom):
-            if (statement.module or "").split(".")[0] == "logging":
-                return True
-    return False
+    modules = {
+        alias.name.split(".")[0]
+        for statement in statements
+        if isinstance(statement, ast.Import)
+        for alias in statement.names
+    }
+    modules.update(
+        (statement.module or "").split(".")[0]
+        for statement in statements
+        if isinstance(statement, ast.ImportFrom)
+    )
+    return "logging" in modules
 
 
 def _trace_call(call: ast.Call, printed_error: str | None) -> bool:
@@ -51,17 +55,16 @@ def _trace_call(call: ast.Call, printed_error: str | None) -> bool:
                 for arg in call.args
                 for node in ast.walk(arg)
             )
-        return func.id.startswith(("log_", "record_", "capture_", "notify_")) or func.id == "log"
-    if not isinstance(func, ast.Attribute):
+        return func.id in {"log", "log_error", "log_exception", "record_error", "capture_exception"}
+    if not isinstance(func, ast.Attribute) or func.attr not in _LOG_METHODS:
         return False
-    if func.attr.startswith(("log", "warn", "exception", "error", "record", "capture", "notify")):
-        return True
     base = func.value
     if isinstance(base, ast.Call):
-        return isinstance(base.func, ast.Attribute) and base.func.attr == "getLogger" and func.attr in _LOG_METHODS
+        return isinstance(base.func, ast.Attribute) and base.func.attr == "getLogger"
     name = base.id if isinstance(base, ast.Name) else getattr(base, "attr", "")
-    logger = name.lower().rsplit("_", 1)[-1] in {"log", "logger", "logging"}
-    return logger and func.attr in _LOG_METHODS
+    if name == "warnings":
+        return func.attr == "warn"
+    return name.lower().rsplit("_", 1)[-1] in {"log", "logger", "logging"}
 
 
 def _has_trace(handler: ast.ExceptHandler, has_logging: bool) -> bool:
@@ -82,6 +85,21 @@ def _has_trace(handler: ast.ExceptHandler, has_logging: bool) -> bool:
     return False
 
 
+def _has_own_marker(handler: ast.ExceptHandler, markers: set[int]) -> bool:
+    """Пометка вложенного обработчика или функции относится только к ним."""
+    end = handler.end_lineno or handler.lineno
+    own = {line for line in markers if handler.lineno <= line <= end}
+    if not own:
+        return False
+    scopes = (ast.ExceptHandler, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    for node in ast.walk(handler):
+        if node is handler or not isinstance(node, scopes):
+            continue
+        last = node.end_lineno or node.lineno
+        own.difference_update(range(node.lineno, last + 1))
+    return bool(own)
+
+
 def _silent_lines(source: str, filename: str) -> list[int]:
     tree = ast.parse(source, filename=filename)
     handlers = [
@@ -97,8 +115,7 @@ def _silent_lines(source: str, filename: str) -> list[int]:
     has_logging = _imports_logging(tree.body)
     violations = []
     for handler in handlers:
-        end = handler.end_lineno or handler.lineno
-        if any(handler.lineno <= line <= end for line in markers):
+        if _has_own_marker(handler, markers):
             continue
         if not _has_trace(handler, has_logging):
             violations.append(handler.lineno)
@@ -143,7 +160,8 @@ def test_project_rules_detect_injected_file(tmp_path: Path) -> None:
 
     _put(tmp_path, product, "# строка\n" * 500 + "pass")
     _put(tmp_path, test, "# строка\n" * 1001)
-    _put(tmp_path, "src/ahrefs_cases/nested/utils.py", "try:\n    run()\nexcept Exception:\n    pass\n")
+    bad_source = "try:\n    run()\nexcept Exception:\n    pass\n"
+    _put(tmp_path, "src/ahrefs_cases/nested/utils.py", bad_source)
     assert _violations(tmp_path) == [
         "src/ahrefs_cases/nested/report.py:501: 501 строк при лимите 500",
         "src/ahrefs_cases/nested/utils.py:1: запрещённое имя модуля",
@@ -168,6 +186,10 @@ def test_forbidden_module_names_are_exact(tmp_path: Path, name: str) -> None:
         "except builtins.Exception: pass",
         "except Exception as exc: print('ошибка')",
         "except Exception: catalog.info('запись')",
+        "except Exception: session.logout()",
+        "except Exception: session.login()",
+        "except Exception: response.error_code()",
+        "except Exception: catalog.error('запись')",
         "except Exception: note = '# silent-ok: строка'",
         "except Exception:\n    def later():\n        raise RuntimeError",
     ],
@@ -185,12 +207,41 @@ def test_silent_handler_is_reported(clause: str) -> None:
         "except Exception: logger.exception('сбой')",
         "except Exception: self.audit_log.info('сбой')",
         "except Exception: LOG.critical('сбой')",
+        "except Exception: logging.getLogger(__name__).warning('сбой')",
+        "except Exception: warnings.warn('сбой')",
         "except Exception as exc: print(f'сбой {exc}')",
         "except Exception:  # silent-ok: необязательная операция\n    pass",
     ],
 )
 def test_specific_or_diagnosed_handler_is_allowed(clause: str) -> None:
     assert _silent_lines(f"try:\n    run()\n{clause}\n", "probe.py") == []
+
+
+@pytest.mark.parametrize("inner", ["Exception", "ValueError"])
+def test_nested_marker_does_not_hide_outer_handler(inner: str) -> None:
+    source = (
+        "try:\n"
+        "    run()\n"
+        "except Exception:\n"
+        "    try:\n"
+        "        cleanup()\n"
+        f"    except {inner}:  # silent-ok: необязательная очистка\n"
+        "        pass\n"
+    )
+    assert _silent_lines(source, "probe.py") == [3]
+
+
+def test_outer_marker_does_not_hide_nested_handler() -> None:
+    source = (
+        "try:\n"
+        "    run()\n"
+        "except Exception:  # silent-ok: проба\n"
+        "    try:\n"
+        "        cleanup()\n"
+        "    except Exception:\n"
+        "        pass\n"
+    )
+    assert _silent_lines(source, "probe.py") == [6]
 
 
 def test_marker_does_not_cover_next_handler() -> None:
