@@ -20,6 +20,7 @@ from ahrefs_cases.classify.fit22 import (
     FitRow,
     classify_row,
     compare,
+    main,
     parse_csv,
     rank_thresholds,
     read_csv,
@@ -387,6 +388,71 @@ def _cli_csv() -> str:
         row[3:] = ["10000", str(traffic), "100", "150", "", "", "", "", "", ""]
         source.append(row)
     return _csv(*source)
+
+
+@pytest.mark.parametrize("explicit_gap", [False, True])
+def test_main_reports_calibration_in_process(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], explicit_gap: bool
+) -> None:
+    source = _cli_csv()
+    if explicit_gap:
+        header, *rows = source.splitlines()
+        lines = [f"{header},max_gap_months", *(f"{row},0" for row in rows)]
+        source = "\n".join(lines) + "\n"
+    path = tmp_path / "input.csv"
+    path.write_text(source, encoding="utf-8")
+    active = _active_file(tmp_path)
+    before = path.read_bytes(), active.read_bytes()
+
+    assert main([str(path), str(active)]) == 0
+    output = capsys.readouterr()
+    assert output.err == ""
+    expected = [] if explicit_gap else ["ASSUMED_COMPLETE 22"]
+    assert output.out.splitlines() == [
+        *expected,
+        "DIFF П02 good medium good.org_traffic_pct",
+        "DIFF П03 poor medium good.org_traffic_pct",
+        "CURRENT 50.0 10.0 2 20 22",
+        "BEST 45 15 1 22 22",
+        "NEXT 50 15 2 21 22",
+        "NEXT 45 10 1 21 22",
+        "NEXT 45 15 2 21 22",
+    ]
+    assert (path.read_bytes(), active.read_bytes()) == before
+
+
+@pytest.mark.parametrize(
+    ("content", "diagnostic"),
+    [
+        pytest.param(None, "0 RULESET_READ_ERROR", id="missing-file"),
+        pytest.param(b"version: hidden\n\nname: \xff\n", "3 RULESET_ENCODING", id="encoding"),
+        pytest.param(b"version: hidden\ngroups: ]\n", "2 INVALID_YAML", id="syntax"),
+        pytest.param(b"", "1 INVALID_RULESET", id="empty"),
+        pytest.param(b"- hidden\n", "1 INVALID_RULESET", id="sequence"),
+        pytest.param(b"version: hidden\ngroups: bad\n", "2 INVALID_RULESET", id="schema"),
+        pytest.param(
+            b"items:\n  - value: hidden\n    value: other\n",
+            "3 DUPLICATE_YAML_KEY",
+            id="duplicate-in-sequence",
+        ),
+    ],
+)
+def test_main_reports_yaml_errors_without_partial_output(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    content: bytes | None,
+    diagnostic: str,
+) -> None:
+    path = tmp_path / "input.csv"
+    path.write_text(_cli_csv(), encoding="utf-8")
+    active = tmp_path / "hidden-name.yml"
+    if content is not None:
+        active.write_bytes(content)
+
+    assert main([str(path), str(active)]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == f"{diagnostic}\n"
 
 
 def test_cli_prints_only_codes_and_numbers_and_finds_45_percent(tmp_path: Path) -> None:

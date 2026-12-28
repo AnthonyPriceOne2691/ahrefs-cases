@@ -573,6 +573,53 @@ def test_interrupted_pdf_stays_out_of_archive_and_can_retry(
     assert set(directory.iterdir()) == {previous, wanted, first.path, retry.path}
 
 
+def test_pdf_link_failure_cleans_staging_and_keeps_previous_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Отказ выдачи имени после полной записи PDF допускает повторную сборку."""
+    directory = tmp_path / "output"
+    domain = "collision.example"
+    previous = pdf_renderer.render_pdf(_case(domain=domain, version=1), output_dir=directory).path
+    previous_bytes = previous.read_bytes()
+    case = _case(
+        domain=domain,
+        version=1,
+        changes=tuple(_change(subject, 7.0, 42.0) for subject in SUBJECTS),
+    )
+    wanted = directory / "collision.example — Кейс v1 (2).pdf"
+    staged: list[tuple[Path, bytes]] = []
+    failure = PermissionError("Отказ создания ссылки для тестового PDF")
+
+    def fail_link(target: Path, source: Path) -> None:
+        assert target == wanted
+        assert not target.exists()
+        assert source.parent.parent == directory
+        content = source.read_bytes()
+        assert content.startswith(b"%PDF-")
+        assert content.rstrip().endswith(b"%%EOF")
+        assert content != previous_bytes
+        staged.append((source, content))
+        raise failure
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "hardlink_to", fail_link)
+        with pytest.raises(PermissionError) as caught:
+            pdf_renderer.render_pdf(case, output_dir=directory)
+
+    assert caught.value is failure
+    ((temporary, expected),) = staged
+    assert not temporary.exists()
+    assert not temporary.parent.exists()
+    assert set(directory.iterdir()) == {previous}
+    assert previous.read_bytes() == previous_bytes
+
+    retry = pdf_renderer.render_pdf(case, output_dir=directory)
+    assert retry.path == wanted
+    assert retry.path.read_bytes() == expected
+    assert previous.read_bytes() == previous_bytes
+    assert set(directory.iterdir()) == {previous, wanted}
+
+
 def test_single_case_keeps_the_name_from_the_spec(tmp_path: Path) -> None:
     """Пока столкновения нет, имя ровно то, что требует ТЗ — без суффиксов.
 

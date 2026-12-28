@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import date
 from itertools import combinations, pairwise
 from pathlib import Path
+from xml.etree import ElementTree
 
 from dateutil.relativedelta import relativedelta
 from tests.sheet_pages import sheet_pages
@@ -343,6 +344,53 @@ def test_zero_axis() -> None:
     normal = curves_svg([_series("org_traffic", [0.0, 10.0, 20.0], months)], period_start=START)
     assert scale(normal) == ["0", "10", "20"]
     assert 'd="M62.0,180.0 L210.0,109.5 L358.0,38.9" fill="none"' in normal
+
+
+def test_zero_fill_belongs_to_first_drawable_series() -> None:
+    """Одиночное измерение пропускается, нулевой ряд сохраняет свою заливку."""
+    months = _months(3, START)
+    short = _series("org_traffic", [9000.0], months[:1])
+    zero = _series("kw_top3", [0.0, 0.0, 0.0], months)
+    other = _series(KW_TOP10, [0.0, 0.0, 0.0], months)
+    line = "M62.0,180.0 L210.0,180.0 L358.0,180.0"
+
+    for first, second in ((zero, other), (other, zero)):
+        svg = curves_svg([short, first, second], period_start=START)
+        root = ElementTree.fromstring(svg)
+        (gradient,) = root.findall(".//{*}linearGradient")
+        identifier = f"curve-fill-{first.subject}"
+        assert gradient.get("id") == identifier
+        stops = gradient.findall("{*}stop")
+        assert [stop.get("offset") for stop in stops] == ["0%", "100%"]
+        assert [stop.get("stop-opacity") for stop in stops] == ["1", "1"]
+        assert stops[0].get("stop-color") == SUBJECT_COLORS[first.subject]
+        (paper, *_) = root.findall("{*}rect")
+        assert stops[1].get("stop-color") == paper.attrib["fill"]
+
+        paths = root.findall("{*}path")
+        (fill,) = [path for path in paths if path.get("fill", "").startswith("url(")]
+        assert fill.get("fill") == f"url(#{identifier})"
+        assert fill.get("opacity") == "0.55"
+        assert fill.get("d") == f"{line} L358.0,180.0 L62.0,180.0 Z"
+        strokes = [path for path in paths if path.get("stroke-width") == "2.4"]
+        assert [path.get("d") for path in strokes] == [line, line]
+        assert [path.get("stroke") for path in strokes] == [
+            SUBJECT_COLORS[first.subject],
+            SUBJECT_COLORS[second.subject],
+        ]
+        assert paths.index(fill) < paths.index(strokes[0])
+        assert [box.body for box in _boxes(svg) if box.size == 8 and box.right < 62] == ["0"]
+
+
+def test_gradient_closes_at_the_measured_edges_of_the_first_curve() -> None:
+    months = _months(5, START)
+    first = _series(KW_TOP10, [0.0, 20.0, 0.0], months[1:4])
+    second = _series("kw_top3", [0.0, 0.0, 5.0, 0.0, 0.0], months)
+    root = ElementTree.fromstring(curves_svg([first, second], period_start=START))
+    paths = root.findall("{*}path")
+    (fill,) = [path for path in paths if path.get("fill", "").startswith("url(")]
+    assert fill.get("fill") == f"url(#curve-fill-{KW_TOP10})"
+    assert fill.get("d") == "M136.0,180.0 L210.0,38.9 L284.0,180.0 L284.0,180.0 L136.0,180.0 Z"
 
 
 def test_svg_is_deterministic() -> None:
