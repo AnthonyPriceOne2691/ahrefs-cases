@@ -17,6 +17,7 @@ import binascii
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from PIL import ImageFile
 from weasyprint import HTML
@@ -119,11 +120,33 @@ def render_pdf(
     # кейс собрали заново» от «другой кейс с тем же именем».
     content = document.write_pdf()
     wanted = filename(case)
-    same = _same_content(directory, wanted, content)
-    target = same or directory / unique_name(wanted, _taken_in(directory))
-    if same is None:
-        target.write_bytes(content)
+    target = _publish_pdf(directory, wanted, content)
     return RenderedCase(path=target, pages=len(document.pages))
+
+
+def _publish_pdf(directory: Path, wanted: str, content: bytes) -> Path:
+    """Опубликовать целый PDF, сохранив все ранее выданные файлы."""
+    used = _taken_in(directory)
+    same = _same_content(directory, wanted, content)
+    if same is not None:
+        return same
+
+    # Временный каталог на том же томе. До закрытия файла его нет среди PDF выдачи.
+    with TemporaryDirectory(dir=directory, prefix=".render-") as temporary:
+        staged = Path(temporary) / "content.tmp"
+        if staged.write_bytes(content) != len(content):
+            raise OSError("Не удалось записать PDF целиком")
+        while True:
+            target = directory / unique_name(wanted, used)
+            try:
+                # Файловая система занимает имя одной операцией без замены.
+                target.hardlink_to(staged)
+            except FileExistsError:
+                # Другая сборка успела первой. unique_name уже учла занятое имя.
+                if target.is_file() and target.read_bytes() == content:
+                    return target
+            else:
+                return target
 
 
 def _taken_in(directory: Path) -> set[str]:

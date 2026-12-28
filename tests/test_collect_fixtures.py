@@ -36,6 +36,15 @@ REQUEST = HistoryRequest(
 )
 
 
+@pytest.fixture
+def provider() -> AhrefsFixture:
+    assignments = {
+        REQUEST.target: ScenarioName.STEADY_GROWTH,
+        "empty.example.com": ScenarioName.EMPTY,
+    }
+    return AhrefsFixture(table=ScenarioTable(assignments=assignments))
+
+
 def _traffic(points: list[SeriesPoint]) -> list[float]:
     return [point.values[Metric.ORG_TRAFFIC] for point in points]
 
@@ -118,23 +127,23 @@ def test_backlink_spike_moves_refdomains_not_traffic() -> None:
     assert traffic[-1] / traffic[0] < 2.0
 
 
-async def test_fixture_returns_only_requested_metrics() -> None:
+async def test_fixture_returns_only_requested_metrics(provider: AhrefsFixture) -> None:
     """B10: провайдер отдаёт метрики запрошенного endpoint'а, а не всё подряд."""
-    result = await AhrefsFixture().fetch_history(METRICS_HISTORY, REQUEST)
+    result = await provider.fetch_history(METRICS_HISTORY, REQUEST)
 
     assert result.source == MetricSource.FIXTURE
     assert set(result.points[0].values) == {Metric.ORG_TRAFFIC}, "E9: шаг 1 просит одно поле"
 
 
-async def test_fixture_counts_units_by_the_same_model_as_live() -> None:
+async def test_fixture_counts_units_by_the_same_model_as_live(provider: AhrefsFixture) -> None:
     """B10: условные units считаются моделью стоимости, а не нулём.
 
     Ноль был бы проще и вреднее: смета и экран расхода (Ф2б) разрабатывались бы
     на нулях и «заработали» бы только с живым ключом — то есть в Ф7, где чинить
     их дорого.
     """
-    metrics = await AhrefsFixture().fetch_history(METRICS_HISTORY, REQUEST)
-    refdomains = await AhrefsFixture().fetch_history(REFDOMAINS_HISTORY, REQUEST)
+    metrics = await provider.fetch_history(METRICS_HISTORY, REQUEST)
+    refdomains = await provider.fetch_history(REFDOMAINS_HISTORY, REQUEST)
 
     # Биллинг построчный (замерено в Ф7), поэтому цена зависит от глубины:
     # 18 месяцев по 11 units за строку — 198. Было 378 при двух полях.
@@ -143,7 +152,7 @@ async def test_fixture_counts_units_by_the_same_model_as_live() -> None:
     assert refdomains.units_actual == REFDOMAINS_HISTORY.estimate_units(len(refdomains.points))
 
 
-async def test_empty_scenario_is_empty_and_free() -> None:
+async def test_empty_scenario_is_empty_and_free(provider: AhrefsFixture) -> None:
     """B11: у домена без истории ноль точек и ноль units — платить не за что."""
     request = HistoryRequest(
         target="empty.example.com",
@@ -153,13 +162,15 @@ async def test_empty_scenario_is_empty_and_free() -> None:
         date_to=END,
     )
 
-    result = await AhrefsFixture().fetch_history(METRICS_HISTORY, request)
+    result = await provider.fetch_history(METRICS_HISTORY, request)
 
     assert result.is_empty
+    assert result.points == ()
+    assert result.units_estimated == 0
     assert result.units_actual == 0
 
 
-async def test_date_from_cuts_the_series() -> None:
+async def test_date_from_cuts_the_series(provider: AhrefsFixture) -> None:
     """B6: `date_from` режет историю — на этом будет стоять догруз Ф2б."""
     request = HistoryRequest(
         target="d1.example.com",
@@ -169,15 +180,22 @@ async def test_date_from_cuts_the_series() -> None:
         date_to=END,
     )
 
-    result = await AhrefsFixture().fetch_history(METRICS_HISTORY, request)
+    result = await provider.fetch_history(METRICS_HISTORY, request)
 
     assert len(result.points) == 6
     assert all(point.at >= date(2026, 1, 1) for point in result.points)
 
 
-def test_table_assigns_by_name_and_falls_back() -> None:
-    """B20: таблица читается из файла проекта, неизвестный домен получает `default`."""
-    table = load_table()
+def test_table_assigns_by_name_and_falls_back(tmp_path: Path) -> None:
+    """B20. Загрузчик учитывает назначения доменов и заданный в YAML сценарий по умолчанию."""
+    path = tmp_path / "scenarios.yml"
+    path.write_text(
+        "default: decline\ndomains:\n  D47.example.com: late_drop\n  empty.example.com: empty\n",
+        encoding="utf-8",
+    )
+    table = load_table(path)
+
+    assert table.default is ScenarioName.DECLINE
 
     assert table.scenario_for("d47.example.com") is ScenarioName.LATE_DROP
     assert table.scenario_for("EMPTY.example.com") is ScenarioName.EMPTY
