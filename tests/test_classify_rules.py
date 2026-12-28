@@ -15,7 +15,8 @@ from datetime import date
 import pytest
 
 from ahrefs_cases.classify.deltas import between
-from ahrefs_cases.classify.points import point_a, point_b
+from ahrefs_cases.classify.fit22 import FitCoverage, FitPoint, FitRow, classify_row
+from ahrefs_cases.classify.points import KW_TOP10, Point, point_a, point_b
 from ahrefs_cases.classify.rules import Decision, Evidence, decide
 from ahrefs_cases.classify.series import MetricSeries, max_gap_months, months_covered
 from ahrefs_cases.classify.thresholds import Thresholds, load_seed
@@ -355,3 +356,37 @@ def test_history_matching_the_period_adds_no_noise() -> None:
     )
 
     assert all(reason.subject != "history_truncated" for reason in decision.reasons)
+
+
+def _fit_point(point: Point) -> FitPoint:
+    return FitPoint(
+        org_traffic=point.get(Metric.ORG_TRAFFIC),
+        refdomains=point.get(Metric.REFDOMAINS),
+        kw_top3=point.get(Metric.KW_TOP3),
+        kw_top10=point.derived.get(KW_TOP10),
+        dr=point.get(Metric.DR),
+    )
+
+
+@pytest.mark.parametrize(
+    ("end", "count", "skip"),
+    [(4000.0, 12, set()), (1000.0, 12, set()), (2000.0, 2, set()), (4000.0, 12, {4, 5, 6})],
+)
+def test_fit22_matches_service_from_series(end: float, count: int, skip: set[int]) -> None:
+    thresholds = load_seed()
+    series = _series(
+        _ramp(1000, end, count),
+        refdomains=_ramp(100, 300, count),
+        top3=_ramp(10, 40, count),
+        top4_10=_ramp(20, 60, count),
+        skip=skip,
+    )
+    expected = _decide(series, thresholds)
+    months = months_covered(series, Metric.ORG_TRAFFIC)
+    a = point_a(series, months[0], thresholds.windows)
+    b = point_b(series, months[-1], thresholds.windows)
+    row = FitRow("П22", Group.MEDIUM, len(months), _fit_point(a), _fit_point(b))
+    actual = classify_row(row, thresholds, FitCoverage(max_gap_months(months), None))
+    assert actual.group is expected.group
+    assert actual.matched is (expected.group is row.rating)
+    assert actual.reason_code in {reason.subject for reason in expected.reasons if reason.decisive}

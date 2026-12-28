@@ -37,6 +37,7 @@ from ahrefs_cases.export.axis import (
     month_ticks,
     window_band,
 )
+from ahrefs_cases.export.chart_gradients import curve_gradient, gradient_fill
 from ahrefs_cases.export.grouping import Grouping, cut_after, regroup, regroup_window
 from ahrefs_cases.export.grouping import period_start as grouping_start
 from ahrefs_cases.export.labels import DIGIT_WIDTH, INK, Mark, mark_glyph, spread
@@ -162,7 +163,8 @@ def curves_svg(
     if len(drawable) > 1:
         parts.append(_legend(drawable))
 
-    gradient = _gradient(drawable[0].subject)
+    subject = drawable[0].subject
+    gradient = curve_gradient(subject, SUBJECT_COLORS[subject], SURFACE)
     return (
         f'<svg viewBox="0 0 {_WIDTH:.0f} {_HEIGHT:.0f}" width="100%" '
         f'xmlns="http://www.w3.org/2000/svg" role="img">'
@@ -209,20 +211,6 @@ def _axis_marks(top: float) -> list[Mark]:
         Mark(_LEFT - 7, y + _AXIS_DROP, body, size=8, anchor="end", fill=MUTED, weight="400")
         for y, body in _axis_rows(top)
     ]
-
-
-def _gradient(subject: str) -> str:
-    """Заливка под первой кривой: от цвета метрики к цвету полотна.
-
-    id — от метрики: карточка кладёт оба рисунка в один документ (Z76).
-    """
-    color = SUBJECT_COLORS[subject]
-    return (
-        f'<linearGradient id="curve-fill-{subject}" x1="0" y1="0" x2="0" y2="1">'
-        f'<stop offset="0%" stop-color="{color}" stop-opacity="1"/>'
-        f'<stop offset="100%" stop-color="{SURFACE}" stop-opacity="1"/>'
-        "</linearGradient>"
-    )
 
 
 def _axis_max(value: float) -> float:
@@ -317,10 +305,7 @@ def _curve(
     parts = []
     if filled:
         base = _HEIGHT - _BOTTOM
-        parts.append(
-            f'<path d="{line} L{coords[-1][0]:.1f},{base:.1f} L{coords[0][0]:.1f},{base:.1f} Z" '
-            f'fill="url(#curve-fill-{item.subject})" opacity="0.55"/>'
-        )
+        parts.append(gradient_fill(item.subject, line, coords[0][0], coords[-1][0], base))
     # Ореол — две широкие полупрозрачные обводки: размытие фильтром WeasyPrint
     # не рисует, а тень линии нужна ровно для ощущения объёма.
     parts.extend(
