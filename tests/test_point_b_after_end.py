@@ -16,16 +16,17 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases.cases.builder import VerdictView, numbers_mismatch
+from ahrefs_cases.classify.coverage import gap
 from ahrefs_cases.classify.decision import EndFacts
 from ahrefs_cases.classify.end_notes import end_notes
-from ahrefs_cases.classify.points import point_a, point_b
+from ahrefs_cases.classify.points import point_a, point_b, verdict_points, window_b
 from ahrefs_cases.classify.rulesets import seed_thresholds
 from ahrefs_cases.classify.series import MetricSeries
 from ahrefs_cases.classify.thresholds import Windows, load_seed
 from ahrefs_cases.classify.verdicts import Computed, compute_verdict
 from ahrefs_cases.classify.windows import point_windows
 from ahrefs_cases.collect.endpoints import METRICS_HISTORY
-from ahrefs_cases.collect.measurement import measure, measured_end
+from ahrefs_cases.collect.measurement import EndLimit, measure, measured_end
 from ahrefs_cases.collect.plan import build_stage1_plan
 from ahrefs_cases.collect.scheme import CollectScheme, PointWindows, choose_scheme
 from ahrefs_cases.storage._enums import Group, Metric, MetricSource
@@ -81,6 +82,54 @@ def test_measurement_ends_after_the_works(
         measured_end(period_end, TODAY, after_end_months=after_end, next_start=next_start)
         == expected
     )
+
+
+def test_shifted_point_b_window() -> None:
+    """Сдвиг, последний полный месяц и следующая кампания задают одно окно для Б и покрытия."""
+    windows = Windows(point_a_months=2, point_b_months=2, point_b_after_end_months=3)
+    months = _months(FEB, 11)
+    series = _traffic(months)
+    july, august, september, october, november = _months(date(2026, 7, 1), 5)
+    september_end = date(2026, 9, 30)
+    october_end = date(2026, 10, 31)
+    cases = (
+        (MAY, None, date(2026, 8, 31), EndLimit.TARGET, [july, august], 1550.0),
+        (september_end, None, LAST_FULL, EndLimit.TODAY, [october, november], 1850.0),
+        (
+            september_end,
+            date(2026, 11, 15),
+            october_end,
+            EndLimit.NEXT_CAMPAIGN,
+            [september, october],
+            1750.0,
+        ),
+    )
+    for period_end, next_start, expected_end, limit, expected_months, traffic in cases:
+        end = measure(period_end, TODAY, after_end_months=3, next_start=next_start)
+        _, point = verdict_points(
+            series, FEB, period_end, windows, today=TODAY, next_start=next_start
+        )
+        assert end.at == expected_end
+        assert end.limit is limit
+        assert point.at == expected_end
+        assert window_b(point.at, windows) == expected_months
+        assert point.months_used == 2
+        assert point.get(Metric.ORG_TRAFFIC) == traffic
+
+        stored = [month for month in months if month <= period_end]
+        expected_missing = tuple(month for month in expected_months if month > period_end)
+        for bought_until, missing in ((None, expected_missing), (expected_end, ())):
+            coverage = gap(
+                stored,
+                period_start=FEB,
+                period_end=period_end,
+                measured_end=point.at,
+                windows=windows,
+                bought_until=bought_until,
+            )
+            assert coverage.point_b == missing
+            assert coverage.months == missing
+            assert coverage.is_empty is (not missing)
 
 
 # --- Сбор: смета и докупка (M208, M209, M211) ---------------------------------
