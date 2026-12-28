@@ -112,6 +112,18 @@ def test_growth_sign_changes_with_identical_rounded_endpoints() -> None:
     assert case_mismatch(case, _verdict(before=100.0, after=99.6)) == "numbers"
 
 
+def test_missing_metric_in_point_a_marks_file_outdated() -> None:
+    verdict = _verdict()
+    del verdict.point_a["values"]["org_traffic"]
+    assert case_mismatch(_case(), verdict) == "numbers"
+
+
+def test_missing_metric_in_point_b_marks_file_outdated() -> None:
+    verdict = _verdict()
+    del verdict.point_b["values"]["org_traffic"]
+    assert case_mismatch(_case(), verdict) == "numbers"
+
+
 def test_built_by_another_verdict() -> None:
     """E4: файл собран расчётом, которого больше нет среди действующих."""
     assert case_mismatch(_case(verdict_id=7), _verdict(verdict_id=9)) == "verdict"
