@@ -13,7 +13,9 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import shutil
 import tempfile
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
@@ -31,6 +33,7 @@ from starlette.background import BackgroundTask
 from ahrefs_cases import config
 from ahrefs_cases.api.deps import SessionDep, require_right
 from ahrefs_cases.api.schemas import MAX_PAGE, CaseRow, PackView
+from ahrefs_cases.cases import store
 from ahrefs_cases.cases.freshness import case_mismatch
 from ahrefs_cases.classify.rulesets import active_ruleset
 from ahrefs_cases.export.archive import newest_pack
@@ -38,6 +41,8 @@ from ahrefs_cases.export.removal import holds_deleted_case
 from ahrefs_cases.storage.models.case import Case, CaseArtifact
 from ahrefs_cases.storage.models.project import Project
 from ahrefs_cases.storage.models.verdict import Verdict
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/cases",
@@ -204,6 +209,47 @@ async def download_pack(session: SessionDep) -> FileResponse:
     return FileResponse(path, filename=path.name, media_type="application/zip")
 
 
+def _verified_copy(artifact: CaseArtifact, target: Path) -> None:
+    """Проверить именно те байты, которые уйдут в ответ или архив.
+
+    Исходный файл могут заменить после проверки. Копия принадлежит одному
+    запросу и остаётся неизменной до окончания выдачи. Вызывается в потоке.
+    """
+    source = Path(artifact.path)
+    try:
+        if not source.is_file():
+            raise FileNotFoundError(artifact.filename)
+        shutil.copyfile(source, target)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"файл кейса не найден на диске: {artifact.filename}",
+        ) from exc
+    if store.checksum(target) != artifact.checksum:
+        logger.warning("case_checksum_mismatch", extra={"case_id": artifact.case_id})
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Контрольная сумма PDF не совпадает. Кейс нужно пересобрать.",
+        )
+
+
+def _verified_response(artifact: CaseArtifact) -> FileResponse:
+    """Копия живёт до завершения отправки, при отказе удаляется сразу."""
+    temporary = tempfile.TemporaryDirectory(prefix="case-download-")
+    try:
+        target = Path(temporary.name) / "case.pdf"
+        _verified_copy(artifact, target)
+        return FileResponse(
+            target,
+            filename=artifact.filename,
+            media_type="application/pdf",
+            background=BackgroundTask(temporary.cleanup),
+        )
+    except BaseException:
+        temporary.cleanup()
+        raise
+
+
 MAX_SELECTION = 100
 SELECTION_NAME = "выборка-кейсов.zip"
 """Имя выборки у человека. На диске у каждой выборки своё имя — см. `_build`."""
@@ -266,25 +312,21 @@ async def download_selection(
         os.close(handle)
         out = Path(name)
         try:
-            with ZipFile(out, "w", ZIP_DEFLATED) as archive:
+            with (
+                tempfile.TemporaryDirectory(prefix="case-selection-") as temporary,
+                ZipFile(out, "w", ZIP_DEFLATED) as archive,
+            ):
+                target = Path(temporary) / "case.pdf"
                 for case_id in wanted:
                     artifact = newest[case_id]
-                    path = Path(artifact.path)
-                    if not path.is_file():
-                        raise FileNotFoundError(artifact.filename)
-                    archive.write(path, arcname=artifact.filename)
+                    _verified_copy(artifact, target)
+                    archive.write(target, arcname=artifact.filename)
         except BaseException:
             out.unlink(missing_ok=True)
             raise
         return out
 
-    try:
-        archive_path = await anyio.to_thread.run_sync(_build)
-    except FileNotFoundError as missing_file:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"файл кейса не найден на диске: {missing_file}",
-        ) from missing_file
+    archive_path = await anyio.to_thread.run_sync(_build)
 
     return FileResponse(
         archive_path,
@@ -313,12 +355,4 @@ async def download_case(case_id: int, session: SessionDep) -> FileResponse:
             status_code=status.HTTP_404_NOT_FOUND, detail=f"у кейса {case_id} нет артефакта"
         )
 
-    path = Path(artifact.path)
-    # Проверка файла — обращение к диску: в асинхронном обработчике оно уходит
-    # в поток, иначе один медленный том останавливает весь цикл событий.
-    if not await anyio.to_thread.run_sync(path.is_file):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"файл кейса не найден на диске: {artifact.filename}",
-        )
-    return FileResponse(path, filename=artifact.filename, media_type="application/pdf")
+    return await anyio.to_thread.run_sync(_verified_response, artifact)
