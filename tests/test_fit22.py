@@ -465,6 +465,17 @@ def test_cli_rejects_month_counts_beyond_float_range(
     assert result.stderr == f"4 {error}\n"
 
 
+def test_cli_rejects_empty_gap_after_valid_row(tmp_path: Path) -> None:
+    header, first, second = _csv(_row(), _row("П02")).splitlines()
+    text = f"{header},max_gap_months\n{first},0\n\n{second},\n"
+    path = tmp_path / "hidden-name.csv"
+    path.write_text(text, encoding="utf-8")
+    result = _run_fit22(path, _active_file(tmp_path))
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == "4 MISSING_COVERAGE\n"
+
+
 def test_cli_bad_ruleset_hides_version_path_and_value(tmp_path: Path) -> None:
     path = tmp_path / "input.csv"
     path.write_text(_cli_csv(), encoding="utf-8")

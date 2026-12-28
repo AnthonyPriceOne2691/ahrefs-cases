@@ -14,9 +14,13 @@ HTML при этом единственный источник, из котор�
 
 from __future__ import annotations
 
+import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
+from threading import Barrier
 from xml.etree import ElementTree
+from zipfile import ZipFile
 
 import pytest
 from tests.sheet_pages import sheet_pages
@@ -412,6 +416,161 @@ def test_second_case_of_the_same_niche_does_not_overwrite_the_first(tmp_path: Pa
     assert first.path.name == "сайт в нише travel — Кейс.pdf"
     assert second.path.name == "сайт в нише travel — Кейс (2).pdf"
     assert len(list(tmp_path.iterdir())) == 2
+
+
+@pytest.mark.parametrize("identical", [True, False], ids=["same-content", "other-content"])
+def test_pdf_name_taken_during_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, identical: bool
+) -> None:
+    """Другая сборка занимает выбранное имя перед самой публикацией PDF."""
+    directory = tmp_path / "output"
+    case = _case(domain="shared.example", version=1)
+    previous = pdf_renderer.render_pdf(_case(work_volume=42), output_dir=tmp_path / "previous")
+    previous_bytes = previous.path.read_bytes()
+    wanted = directory / "shared.example — Кейс v1.pdf"
+    numbered = directory / "shared.example — Кейс v1 (2).pdf"
+    original_link = Path.hardlink_to
+    attempts: list[Path] = []
+    staged_bytes: list[bytes] = []
+    occupied: list[bytes] = []
+
+    def claim_before_link(target: Path, source: Path) -> None:
+        content = source.read_bytes()
+        assert source.stat().st_dev == directory.stat().st_dev
+        assert content.startswith(b"%PDF-")
+        assert content.rstrip().endswith(b"%%EOF")
+        if not attempts:
+            assert target == wanted
+            assert not target.exists()
+            staged_bytes.append(content)
+            occupied.append(content if identical else previous_bytes)
+            with target.open("xb") as handle:
+                handle.write(occupied[0])
+        attempts.append(target)
+        original_link(target, source)
+
+    monkeypatch.setattr(Path, "hardlink_to", claim_before_link)
+    rendered = pdf_renderer.render_pdf(case, output_dir=directory)
+
+    assert attempts == ([wanted] if identical else [wanted, numbered])
+    assert rendered.path == (wanted if identical else numbered)
+    assert wanted.read_bytes() == occupied[0]
+    assert rendered.path.read_bytes() == staged_bytes[0]
+    assert (occupied[0] == staged_bytes[0]) is identical
+    assert set(directory.iterdir()) == {wanted, rendered.path}
+
+
+def test_concurrent_campaigns_keep_both_pdfs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Две кампании одного домена одновременно занимают следующее имя."""
+    directory = tmp_path / "output"
+    domain = "shared.example"
+    previous = pdf_renderer.render_pdf(_case(domain=domain, version=1), output_dir=directory)
+    digest = hashlib.sha256(previous.path.read_bytes()).digest()
+    cases = [
+        _case(
+            domain=domain,
+            version=1,
+            changes=tuple(_change(key, 10.0, value) for key in SUBJECTS),
+        )
+        for value in (45.0, 87.0)
+    ]
+    expected = [
+        pdf_renderer.render_pdf(case, output_dir=tmp_path / f"control-{index}").path.read_bytes()
+        for index, case in enumerate(cases)
+    ]
+    assert expected[0] != expected[1]
+    contested = directory / "shared.example — Кейс v1 (2).pdf"
+    following = directory / "shared.example — Кейс v1 (3).pdf"
+    barrier = Barrier(2, timeout=30)
+    original_link = Path.hardlink_to
+    arrivals: list[Path] = []
+
+    def simultaneous_link(target: Path, source: Path) -> None:
+        if target == contested:
+            arrivals.append(source)
+            barrier.wait()
+        original_link(target, source)
+
+    monkeypatch.setattr(Path, "hardlink_to", simultaneous_link)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(pdf_renderer.render_pdf, case, output_dir=directory) for case in cases]
+        results = [job.result(timeout=60) for job in jobs]
+
+    assert len(arrivals) == len(set(arrivals)) == 2
+    assert {result.path for result in results} == {contested, following}
+    for result, reference in zip(results, expected, strict=True):
+        content = result.path.read_bytes()
+        assert content.startswith(b"%PDF-")
+        assert content.rstrip().endswith(b"%%EOF")
+        assert content == reference
+    assert hashlib.sha256(previous.path.read_bytes()).digest() == digest
+    assert set(directory.iterdir()) == {previous.path, contested, following}
+
+
+@pytest.mark.parametrize("short_write", [False, True], ids=["exception", "short-write"])
+def test_interrupted_pdf_stays_out_of_archive_and_can_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, short_write: bool
+) -> None:
+    """Обрыв после половины записи оставляет в выдаче только готовый кейс."""
+    from ahrefs_cases.export import archive
+
+    directory = tmp_path / "output"
+    good = _case(domain="ready.example", version=1)
+    interrupted = _case(domain="retry.example", version=1)
+    previous = pdf_renderer.render_pdf(good, output_dir=directory).path
+    previous_bytes = previous.read_bytes()
+    digest = hashlib.sha256(previous_bytes).digest()
+    wanted = directory / "retry.example — Кейс v1.pdf"
+    items = [
+        archive.ToPack(1, interrupted.domain, interrupted),
+        archive.ToPack(2, good.domain, good),
+    ]
+    original_write = Path.write_bytes
+    attempted: list[bytes] = []
+
+    def interrupt_write(path: Path, data: bytes) -> int:
+        if attempted or not path.is_relative_to(directory) or not data.startswith(b"%PDF-"):
+            return original_write(path, data)
+        partial = data[: len(data) // 2]
+        written = original_write(path, partial)
+        assert 0 < written < len(data)
+        assert path.read_bytes() == partial
+        assert not wanted.exists()
+        assert set(directory.glob("*.pdf")) == {previous}
+        attempted.append(data)
+        if short_write:
+            return written
+        raise OSError("Обрыв записи тестового PDF")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_bytes", interrupt_write)
+        first = archive.pack(items, output_dir=directory, name="first.zip")
+
+    assert len(attempted) == 1
+    assert [item.project_id for item in first.failed] == [1]
+    assert [item.project_id for item in first.packed] == [2]
+    assert set(directory.iterdir()) == {previous, first.path}
+    with ZipFile(first.path) as bundle:
+        assert bundle.testzip() is None
+        assert bundle.namelist() == [previous.name, archive.MANIFEST_NAME]
+        assert bundle.read(previous.name) == previous_bytes
+        assert interrupted.domain not in bundle.read(archive.MANIFEST_NAME).decode("utf-8-sig")
+
+    retry = archive.pack(items, output_dir=directory, name="retry.zip")
+    assert not retry.failed
+    assert [item.project_id for item in retry.packed] == [1, 2]
+    assert retry.packed[0].path == wanted
+    assert wanted.read_bytes() == attempted[0]
+    assert attempted[0].rstrip().endswith(b"%%EOF")
+    assert hashlib.sha256(previous.read_bytes()).digest() == digest
+    with ZipFile(retry.path) as bundle:
+        assert bundle.testzip() is None
+        assert bundle.namelist() == [wanted.name, previous.name, archive.MANIFEST_NAME]
+        assert bundle.read(wanted.name) == attempted[0]
+        assert bundle.read(previous.name) == previous_bytes
+    assert set(directory.iterdir()) == {previous, wanted, first.path, retry.path}
 
 
 def test_single_case_keeps_the_name_from_the_spec(tmp_path: Path) -> None:
