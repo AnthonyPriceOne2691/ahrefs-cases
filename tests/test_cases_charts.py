@@ -19,6 +19,7 @@ from itertools import combinations, pairwise
 from pathlib import Path
 from xml.etree import ElementTree
 
+import pytest
 from dateutil.relativedelta import relativedelta
 from tests.sheet_pages import sheet_pages
 
@@ -344,6 +345,36 @@ def test_zero_axis() -> None:
     normal = curves_svg([_series("org_traffic", [0.0, 10.0, 20.0], months)], period_start=START)
     assert scale(normal) == ["0", "10", "20"]
     assert 'd="M62.0,180.0 L210.0,109.5 L358.0,38.9" fill="none"' in normal
+
+
+@pytest.mark.parametrize(
+    ("point_a", "point_b", "expected"),
+    [
+        pytest.param(0.0, 10.0, "M62.0,180.0 L210.0,38.9 L358.0,109.5", id="zero-a"),
+        pytest.param(5.0, 0.0, "M62.0,144.7 L210.0,38.9 L358.0,180.0", id="zero-b"),
+    ],
+)
+def test_zero_verdict_endpoint_overrides_positive_month(
+    point_a: float, point_b: float, expected: str
+) -> None:
+    """Нулевая точка вердикта остаётся на основании графика при ненулевом месяце."""
+    months = _months(3, START)
+    subject = "org_traffic"
+    svg = curves_svg(
+        [_series(subject, [5.0, 20.0, 10.0], months)],
+        period_start=START,
+        window_a=months[:1],
+        window_b=months[-1:],
+        point_a={subject: point_a},
+        point_b={subject: point_b},
+    )
+
+    # Координаты рассчитаны отдельно для шкалы с максимумом 20 и основанием y=180.
+    paths = ElementTree.fromstring(svg).findall("{*}path")
+    (stroke,) = [path for path in paths if path.get("stroke-width") == "2.4"]
+    assert stroke.get("d") == expected
+    (fill,) = [path for path in paths if path.get("fill") == f"url(#curve-fill-{subject})"]
+    assert fill.get("d") == f"{expected} L358.0,180.0 L62.0,180.0 Z"
 
 
 def test_zero_fill_belongs_to_first_drawable_series() -> None:
