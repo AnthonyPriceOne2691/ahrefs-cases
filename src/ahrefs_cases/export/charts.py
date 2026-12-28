@@ -178,6 +178,8 @@ def _x(month: date, months: Sequence[date]) -> float:
 
 
 def _y(value: float, top: float) -> float:
+    if top == 0:
+        return _HEIGHT - _BOTTOM
     return _HEIGHT - _BOTTOM - (value / top) * (_HEIGHT - _BOTTOM - _TOP)
 
 
@@ -187,6 +189,9 @@ def _axis_rows(top: float) -> list[tuple[float, str]]:
     Один источник и для сетки, и для раскладки: второй экземпляр разошёлся бы с
     первым, и раскладка обходила бы подписи там, где их нет.
     """
+    if top == 0:
+        # У нулевого ряда все деления совпадают на базовой линии.
+        return [(_y(0.0, top), number(0.0))]
     axis_max = _axis_max(top / _HEADROOM)
     return [
         (_y(axis_max * fraction, top), number(axis_max * fraction)) for fraction in (0.0, 0.5, 1.0)

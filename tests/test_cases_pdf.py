@@ -16,12 +16,13 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 from tests.sheet_pages import sheet_pages
 
 from ahrefs_cases.cases.format import percent
-from ahrefs_cases.cases.model import CaseData, Change, Period
+from ahrefs_cases.cases.model import CaseData, CaseSeries, Change, Period
 from ahrefs_cases.cases.stoplist import check
 from ahrefs_cases.classify.deltas import Delta
 from ahrefs_cases.export import pdf_renderer
@@ -30,6 +31,7 @@ from ahrefs_cases.export.html_renderer import (
     ATTRIBUTION,
     DATA_FOOTNOTE,
     NDA_WARNING,
+    charts,
     number,
     render_html,
 )
@@ -64,6 +66,177 @@ def _case(**overrides: object) -> CaseData:
     }
     fields.update(overrides)
     return CaseData(**fields)  # type: ignore[arg-type]
+
+
+def _monthly_chart_case(
+    traffic: tuple[int, ...], *, top10: tuple[int, ...] = (250, 180, 150, 100)
+) -> CaseData:
+    """Один период и одинаковые крайние точки для рисунков и таблицы листа."""
+    months = tuple(date(2026, month, 1) for month in range(6, 10))
+    rows = {
+        "org_traffic": traffic,
+        "kw_top10": top10,
+        "kw_top3": (50, 50, 50, 50),
+    }
+    return _case(
+        period=Period(start=months[0], end=months[-1]),
+        window_a=months[:1],
+        window_b=months[-1:],
+        changes=tuple(_change(key, row[0], row[-1]) for key, row in rows.items()),
+        series=tuple(
+            CaseSeries(subject=key, points=tuple(zip(months, row, strict=True)))
+            for key, row in rows.items()
+        ),
+    )
+
+
+def _check_monthly_chart(svg: str, lines: tuple[str, ...], values: tuple[str, ...]) -> None:
+    """Проверить геометрию входа печати до растеризации страницы."""
+    root = ElementTree.fromstring(svg)
+    paths = root.findall("{*}path")
+    strokes = [
+        path.attrib["d"]
+        for path in paths
+        if path.get("fill") == "none" and path.get("stroke-opacity") is None
+    ]
+    assert strokes == list(lines)
+
+    # Контур идёт по всем узлам первой линии и замыкается на нулевой оси.
+    # При нулевых измерениях его площадь должна оставаться нулевой.
+    fills = [path for path in paths if path.get("fill", "").startswith("url(")]
+    assert len(fills) == 1
+    assert fills[0].attrib["d"] == f"{lines[0]} L358.0,180.0 L62.0,180.0 Z"
+    assert paths.index(fills[0]) < next(
+        index for index, path in enumerate(paths) if path.get("fill") == "none"
+    )
+    labels = root.findall("{*}text")
+    assert [item.text for item in labels if item.get("font-size") == "10"] == list(values)
+    assert [item.text for item in labels if item.get("font-size") == "7.5"] == [
+        "06.26",
+        "07.26",
+        "08.26",
+        "09.26",
+    ]
+    assert [item.text for item in labels if item.text in {"А", "Б"}] == ["А", "Б"]
+
+
+@pytest.mark.parametrize(
+    ("traffic", "line"),
+    [
+        pytest.param(
+            (100, 150, 180, 250),
+            "M62.0,123.6 L160.7,95.4 L259.3,78.4 L358.0,38.9",
+            id="growth",
+        ),
+        pytest.param(
+            (250, 180, 150, 100),
+            "M62.0,38.9 L160.7,78.4 L259.3,95.4 L358.0,123.6",
+            id="decline",
+        ),
+        pytest.param(
+            (150, 150, 150, 150),
+            "M62.0,38.9 L160.7,38.9 L259.3,38.9 L358.0,38.9",
+            id="flat",
+        ),
+        pytest.param(
+            (0, 150, 0, 250),
+            "M62.0,180.0 L160.7,95.4 L259.3,180.0 L358.0,38.9",
+            id="zero-months",
+        ),
+        pytest.param(
+            (0, 0, 0, 0),
+            "M62.0,180.0 L160.7,180.0 L259.3,180.0 L358.0,180.0",
+            id="all-zero",
+        ),
+    ],
+)
+def test_monthly_traffic_fill_follows_the_measured_line(
+    traffic: tuple[int, ...], line: str
+) -> None:
+    """Строка 51. Замеры заданы независимо от функций расчёта координат."""
+    blocks = charts(_monthly_chart_case(traffic))
+    assert len(blocks) == 2
+    assert blocks[0]["title"] == "Динамика органического трафика"
+    _check_monthly_chart(blocks[0]["svg"], (line,), (str(traffic[0]), str(traffic[-1])))
+
+
+def test_monthly_case_keeps_both_charts_in_the_print_sheet(tmp_path: Path) -> None:
+    """Строка 51. Проверить передачу рисунков в настоящий шаблон и сборку PDF."""
+    case = _monthly_chart_case((100, 150, 180, 250))
+    blocks = charts(case)
+    assert len(blocks) == 2
+    assert blocks[1]["title"] == "Динамика позиций"
+    _check_monthly_chart(
+        blocks[1]["svg"],
+        (
+            "M62.0,38.9 L160.7,78.4 L259.3,95.4 L358.0,123.6",
+            "M62.0,151.8 L160.7,151.8 L259.3,151.8 L358.0,151.8",
+        ),
+        ("250", "100", "50", "50"),
+    )
+    sheet = render_html(case).split("<!-- sheet -->", 1)[1]
+    for block in blocks:
+        assert block["title"] in sheet
+        assert sheet.count(block["svg"]) == 1
+    assert sheet.index(blocks[0]["svg"]) < sheet.index(blocks[1]["svg"])
+    rendered = pdf_renderer.render_pdf(case, output_dir=tmp_path)
+    assert rendered.path.read_bytes().rstrip().endswith(b"%%EOF")
+    assert rendered.pages > 1
+
+
+def test_pdf_keeps_independent_scales_for_zero_traffic_and_changing_positions(
+    tmp_path: Path,
+) -> None:
+    """Строка 51. Нулевой трафик и меняющиеся позиции на одном листе PDF."""
+    case = _monthly_chart_case((0, 0, 0, 0), top10=(100, 150, 200, 180))
+    traffic, positions = charts(case)
+    assert traffic["title"] == "Динамика органического трафика"
+    assert positions["title"] == "Динамика позиций"
+
+    # Значения и координаты заданы независимо от расчёта шкалы в продукте.
+    for block, ticks, heights in (
+        (traffic, ["0"], ["180.0"]),
+        (positions, ["0", "100", "200"], ["180.0", "109.5", "38.9"]),
+    ):
+        root = ElementTree.fromstring(block["svg"])
+        axis = [
+            label.text
+            for label in root.findall("{*}text")
+            if label.get("font-size") == "8" and label.get("text-anchor") == "end"
+        ]
+        grid = [
+            line.attrib["y1"]
+            for line in root.findall("{*}line")
+            if line.get("y1") == line.get("y2")
+        ]
+        assert axis == ticks, block["title"]
+        assert grid == heights, block["title"]
+
+    _check_monthly_chart(
+        traffic["svg"],
+        ("M62.0,180.0 L160.7,180.0 L259.3,180.0 L358.0,180.0",),
+        ("0", "0"),
+    )
+    _check_monthly_chart(
+        positions["svg"],
+        (
+            "M62.0,109.5 L160.7,74.2 L259.3,38.9 L358.0,53.0",
+            "M62.0,144.7 L160.7,144.7 L259.3,144.7 L358.0,144.7",
+        ),
+        ("100", "180", "50", "50"),
+    )
+    html = render_html(case)
+    sheet = html.split("<!-- sheet -->", 1)[1]
+    assert sheet.count(traffic["svg"]) == 1
+    assert sheet.count(positions["svg"]) == 1
+    assert sheet.index(traffic["svg"]) < sheet.index(positions["svg"])
+    assert sheet_pages(html) == 1
+
+    rendered = pdf_renderer.render_pdf(case, output_dir=tmp_path)
+    content = rendered.path.read_bytes()
+    assert content.startswith(b"%PDF-")
+    assert content.rstrip().endswith(b"%%EOF")
+    assert rendered.pages > 1
 
 
 def test_pdf_is_written_brief_first_and_the_sheet_is_one_page(tmp_path: Path) -> None:

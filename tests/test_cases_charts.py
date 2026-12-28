@@ -226,6 +226,125 @@ def test_case_with_two_charts_still_fits_one_page(tmp_path: Path) -> None:
     assert rendered.pages > 1, "бриф идёт перед листом, документ не одностраничный"
 
 
+def _print_selected_case(
+    project_id: int, domain: str, traffic: tuple[int, ...], positions: tuple[int, ...]
+) -> tuple[str, bytes]:
+    """Собрать выбранный кейс и напечатать его целиком в памяти."""
+    months = _months(4, START)
+    project = _project(id=project_id, domain=domain, period_start=months[0], period_end=months[-1])
+    rows = {Metric.ORG_TRAFFIC: traffic, Metric.KW_TOP3: positions}
+
+    def point(index: int) -> Point:
+        return Point(
+            at=months[index],
+            values={metric: float(values[index]) for metric, values in rows.items()},
+            derived={},
+            months_used=1,
+        )
+
+    verdict = VerdictView(
+        group=Group.GOOD, ruleset_version="2026-09-A", point_a=point(0), point_b=point(-1)
+    )
+    series = {metric: dict(zip(months, values, strict=True)) for metric, values in rows.items()}
+    case = build_case(project, verdict, series)
+    assert case.domain == domain
+    assert case.shown.start == months[0]
+    assert case.shown.end == months[-1]
+    assert {item.subject: dict(item.points) for item in case.series} == {
+        metric.value: series[metric] for metric in rows
+    }
+
+    html = render_html(case)
+    assert domain in html
+    sheet = html.split("<!-- sheet -->", 1)[1]
+    drawings = re.findall(r"<svg\b.*?</svg>", sheet, re.DOTALL)
+    assert len(drawings) == 2
+    for drawing in drawings:
+        assert [box.body for box in _boxes(drawing) if box.size == 7.5] == [
+            "03.25",
+            "04.25",
+            "05.25",
+            "06.25",
+        ]
+
+    # Штатный загрузчик запрещает сеть. Без пути назначения PDF возвращается байтами.
+    document = pdf_renderer.HTML(string=html, url_fetcher=pdf_renderer._DenyNetwork()).render()
+    content = document.write_pdf(uncompressed_pdf=True)
+    assert len(document.pages) > 1
+    assert content.startswith(b"%PDF-")
+    assert content.rstrip().endswith(b"%%EOF")
+    return html, content
+
+
+def _printed_curves(content: bytes) -> set[tuple[float, ...]]:
+    """Высоты четырёх месячных узлов из векторных команд PDF.
+
+    Ореол и линия повторяют один путь. Множество сохраняет каждую различную
+    кривую, в том числе лишнюю, если она перешла из предыдущей печати.
+    """
+    paths = re.findall(
+        rb"(?<!\S)62(?:\.0+)?\s+([\d.]+)\s+m\s+160\.70*\s+([\d.]+)\s+l\s+"
+        rb"259\.30*\s+([\d.]+)\s+l\s+358(?:\.0+)?\s+([\d.]+)\s+l\b",
+        content,
+    )
+    return {tuple(float(value) for value in path) for path in paths}
+
+
+def test_second_pdf_keeps_only_selected_case_series_in_memory() -> None:
+    """Строка 51. Одинаковые даты двух кейсов не делают их ряды общими."""
+    first_html, first_pdf = _print_selected_case(
+        1, "first-series.example", (1200, 2400, 1800, 3000), (40, 80, 120, 160)
+    )
+    second_html, second_pdf = _print_selected_case(
+        2, "second-series.example", (4500, 2250, 9000, 7200), (90, 300, 120, 270)
+    )
+
+    assert "first-series.example" not in second_html
+    assert "second-series.example" not in first_html
+    first_sheet = first_html.split("<!-- sheet -->", 1)[1]
+    second_sheet = second_html.split("<!-- sheet -->", 1)[1]
+    assert [box.body for box in _boxes(first_sheet) if box.size == 10] == [
+        "1\u00a0200",
+        "3\u00a0000",
+        "40",
+        "160",
+    ]
+    assert [box.body for box in _boxes(second_sheet) if box.size == 10] == [
+        "4\u00a0500",
+        "7\u00a0200",
+        "90",
+        "270",
+    ]
+    assert "1\u00a0200" not in second_sheet
+    assert "3\u00a0000" not in second_sheet
+    assert first_pdf != second_pdf
+
+    # Контрольные координаты заданы независимо от функций построения графиков.
+    # Проверяем также внутренние месяцы, которые не подписаны числами на листе.
+    first_lines = _printed_curves(first_pdf)
+    second_lines = _printed_curves(second_pdf)
+    assert first_lines == {(123.6, 67.1, 95.4, 38.9), (144.7, 109.5, 74.2, 38.9)}
+    assert second_lines == {(109.5, 144.7, 38.9, 67.1), (137.7, 38.9, 123.6, 53.0)}
+    assert first_lines.isdisjoint(second_lines)
+
+
+def test_zero_axis() -> None:
+    """Нулевой ряд остаётся на базовой линии с единственным делением шкалы."""
+    months = _months(3, START)
+
+    def scale(svg: str) -> list[str]:
+        return [box.body for box in _boxes(svg) if box.size == 8 and box.right < 62]
+
+    zero = curves_svg([_series("org_traffic", [0.0, 0.0, 0.0], months)], period_start=START)
+    assert scale(zero) == ["0"]
+    assert zero.count('<line x1="62.0" y1="180.0" x2="358.0" y2="180.0"') == 1
+    assert 'd="M62.0,180.0 L210.0,180.0 L358.0,180.0" fill="none"' in zero
+
+    normal = curves_svg([_series("org_traffic", [0.0, 10.0, 20.0], months)], period_start=START)
+    assert scale(normal) == ["0", "10", "20"]
+    assert 'd="M62.0,180.0 L210.0,109.5 L358.0,38.9" fill="none"' in normal
+
+
 def test_svg_is_deterministic() -> None:
     """E10: геометрия считается от данных, а не от порядка обхода."""
     series = [_series("org_traffic", [10.0, 20.0, 30.0])]
