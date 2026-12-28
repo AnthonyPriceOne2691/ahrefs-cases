@@ -86,6 +86,32 @@ def test_numbers_changed_under_the_same_verdict_id() -> None:
     assert stale == "numbers"
 
 
+def test_zero_and_one_are_different() -> None:
+    case = _case(before=0.0, after=0.0)
+    assert case_mismatch(case, _verdict(before=0.0, after=1.0)) == "numbers"
+
+
+def test_one_and_two_are_different() -> None:
+    case = _case(before=1.0, after=1.0)
+    assert case_mismatch(case, _verdict(before=1.0, after=2.0)) == "numbers"
+
+
+def test_growth_from_zero_replaced_by_percentage() -> None:
+    case = _case(before=0.0, after=2.0)
+    assert case_mismatch(case, _verdict(before=1.0, after=2.0)) == "numbers"
+
+
+def test_growth_replaced_by_decline() -> None:
+    case = _case(before=1.0, after=2.0)
+    assert case_mismatch(case, _verdict(before=2.0, after=1.0)) == "numbers"
+
+
+def test_growth_sign_changes_with_identical_rounded_endpoints() -> None:
+    """Обе точки печатаются как 100, но процент меняет знак."""
+    case = _case(before=100.0, after=100.4)
+    assert case_mismatch(case, _verdict(before=100.0, after=99.6)) == "numbers"
+
+
 def test_built_by_another_verdict() -> None:
     """E4: файл собран расчётом, которого больше нет среди действующих."""
     assert case_mismatch(_case(verdict_id=7), _verdict(verdict_id=9)) == "verdict"

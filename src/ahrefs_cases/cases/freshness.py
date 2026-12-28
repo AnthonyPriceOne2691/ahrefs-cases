@@ -19,15 +19,11 @@ from collections.abc import Mapping
 from typing import Any
 
 from ahrefs_cases.cases.builder import CASE_GROUPS, keywords_total
-from ahrefs_cases.cases.model import KW_TOTAL
+from ahrefs_cases.cases.format import growth, number
+from ahrefs_cases.cases.model import KW_TOTAL, Change
+from ahrefs_cases.classify.deltas import delta_of
 from ahrefs_cases.storage.models.case import Case
 from ahrefs_cases.storage.models.verdict import Verdict
-
-_TOLERANCE = 0.001
-"""Допуск сравнения: тысячная доля величины. Числа проходят через JSON и
-округление подписей, и требовать побитового равенства значило бы объявлять
-устаревшим каждый второй файл (урок L149: оракул, сравнивающий оценку на
-точное равенство, судит по шуму)."""
 
 
 def case_mismatch(case: Case, now: Verdict | None) -> str | None:
@@ -48,7 +44,10 @@ def case_mismatch(case: Case, now: Verdict | None) -> str | None:
         return None
     before, after = _points(now)
     for subject, (was, became) in printed.items():
-        if _differs(was, before.get(subject)) or _differs(became, after.get(subject)):
+        if subject not in before or subject not in after:
+            return "numbers"
+        current = _shown(subject, before[subject], after[subject])
+        if _shown(subject, was, became) != current:
             return "numbers"
     return None
 
@@ -84,7 +83,11 @@ def _points(verdict: Verdict) -> tuple[dict[str, float], dict[str, float]]:
     return flat(verdict.point_a), flat(verdict.point_b)
 
 
-def _differs(printed: float, current: float | None) -> bool:
-    if current is None:
-        return True
-    return abs(printed - current) > max(1.0, abs(current) * _TOLERANCE)
+def _shown(subject: str, before: float, after: float) -> tuple[str, str, str]:
+    """Сверяем обе подписи и рост по тем же правилам, что карточка и PDF.
+
+    Одинаково округлённые точки могут скрывать смену знака процента.
+    Допуск в единицу скрывал даже переход от нулевой базы к единице.
+    """
+    change = Change(subject=subject, delta=delta_of(before, after))
+    return number(before), number(after), growth(change)
