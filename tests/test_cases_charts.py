@@ -413,6 +413,37 @@ def test_zero_fill_belongs_to_first_drawable_series() -> None:
         assert [box.body for box in _boxes(svg) if box.size == 8 and box.right < 62] == ["0"]
 
 
+def test_curve_gradient_is_strictly_vertical() -> None:
+    """Градиент идёт сверху вниз без горизонтального смещения."""
+    series = _series("org_traffic", [5.0, 20.0, 10.0], _months(3, START))
+    root = ElementTree.fromstring(curves_svg([series], period_start=START))
+    (gradient,) = root.findall("{*}defs/{*}linearGradient")
+    assert gradient.get("id") == "curve-fill-org_traffic"
+    assert gradient.attrib["x1"] == gradient.attrib["x2"]
+    assert gradient.attrib["y1"] == "0"
+    assert gradient.attrib["y2"] == "1"
+    paths = root.findall("{*}path")
+    (fill,) = [path for path in paths if path.get("fill", "").startswith("url(")]
+    assert fill.get("fill") == "url(#curve-fill-org_traffic)"
+
+
+def test_gradient_closes_at_fractional_right_edge() -> None:
+    """Правая граница заливки сохраняет дробную координату последнего измерения."""
+    months = _months(4, START)
+    first = _series(KW_TOP10, [5.0, 20.0, 10.0], months[:3])
+    second = _series("kw_top3", [1.0, 2.0, 3.0, 4.0], months)
+    root = ElementTree.fromstring(curves_svg([first, second], period_start=START))
+    paths = root.findall("{*}path")
+    (fill,) = [path for path in paths if path.get("fill", "").startswith("url(")]
+    assert fill.get("fill") == f"url(#curve-fill-{KW_TOP10})"
+
+    # На общей оси четырёх месяцев третья точка имеет x = 62 + 296 * 2 / 3.
+    line = "M62.0,144.7 L160.7,38.9 L259.3,109.5"
+    strokes = [path for path in paths if path.get("stroke-width") == "2.4"]
+    assert strokes[0].get("d") == line
+    assert fill.get("d") == f"{line} L259.3,180.0 L62.0,180.0 Z"
+
+
 def test_gradient_closes_at_the_measured_edges_of_the_first_curve() -> None:
     months = _months(5, START)
     first = _series(KW_TOP10, [0.0, 20.0, 0.0], months[1:4])
