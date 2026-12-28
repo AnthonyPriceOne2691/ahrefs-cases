@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -513,6 +514,77 @@ async def _write_previous_records(
         built_at=stamp,
     )
     return project_id, case_id
+
+
+def _prepare_pdf_collision(directory: Path) -> tuple[Path, str, Path, str]:
+    original = _previous_pdf(directory)
+    occupied = directory / "legacy.example — Кейс v2.pdf"
+    HTML(string="<p>Другая кампания того же домена</p>").write_pdf(target=occupied)
+    return original, _pdf_digest(original), occupied, _pdf_digest(occupied)
+
+
+def _existing_pdf_digest(path: Path) -> str:
+    assert path.is_file()
+    return _pdf_digest(path)
+
+
+def _check_pdf_directory(directory: Path, expected: dict[Path, str]) -> None:
+    assert set(directory.iterdir()) == set(expected)
+    for path, digest in expected.items():
+        assert _pdf_digest(path) == digest
+
+
+async def test_previous_reader_finds_numbered_pdf_from_current_build(
+    db_session: AsyncSession, tmp_path: Path
+) -> None:
+    """Чтение по правилам 72fad568edb7 после столкновения имён при новой сборке."""
+    original, original_digest, occupied, occupied_digest = await asyncio.to_thread(
+        _prepare_pdf_collision, tmp_path
+    )
+    project_id, original_id = await _write_previous_records(db_session, original, original_digest)
+    numbered = tmp_path / "legacy.example — Кейс v2 (2).pdf"
+
+    case, path = await _build_and_store(db_session, project_id, tmp_path, 2)
+    assert case.version == 2
+    assert path == numbered
+    digest = await asyncio.to_thread(_pdf_digest, path)
+    assert digest not in {original_digest, occupied_digest}
+    db_session.expunge_all()
+
+    records = await _read_previous_columns(db_session)
+    (saved,) = [
+        row for row in records["cases"] if row["project_id"] == project_id and row["version"] == 2
+    ]
+    assert saved["id"] != original_id
+    # Прежний обработчик выбирает последний артефакт по case_id и built_at.
+    # Путь берётся из записи без повторного вычисления имени по домену.
+    query = text(
+        "SELECT path, filename, checksum, fmt FROM case_artifacts "
+        "WHERE case_id = :case_id ORDER BY built_at DESC LIMIT 1"
+    )
+    result = await db_session.execute(query, {"case_id": saved["id"]})
+    artifact = result.mappings().one()
+    assert artifact["fmt"] == "PDF"
+    assert artifact["filename"] == numbered.name
+    assert artifact["path"] == str(path)
+    previous_reader_path = Path(artifact["path"])
+    previous_digest = await asyncio.to_thread(_existing_pdf_digest, previous_reader_path)
+    assert previous_digest == artifact["checksum"] == digest
+
+    response = await download_case(saved["id"], db_session)
+    assert Path(response.path) == previous_reader_path
+    assert response.filename == artifact["filename"]
+    assert await asyncio.to_thread(_pdf_digest, Path(response.path)) == digest
+    previous = await db_session.execute(query, {"case_id": original_id})
+    old_artifact = previous.mappings().one()
+    assert old_artifact["path"] == str(original)
+    assert old_artifact["filename"] == original.name
+    assert old_artifact["checksum"] == original_digest
+    await asyncio.to_thread(
+        _check_pdf_directory,
+        tmp_path,
+        {original: original_digest, occupied: occupied_digest, numbered: digest},
+    )
 
 
 async def test_current_reader_rebuilds_previous_records_without_overwriting_pdf(
