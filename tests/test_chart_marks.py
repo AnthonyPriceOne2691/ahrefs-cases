@@ -116,6 +116,55 @@ def test_independent_gaps_keep_zero_and_both_verdict_marks() -> None:
         assert marks == expected
 
 
+def test_point_a_preserves_zero_before_work_and_gap_after_window() -> None:
+    """Январь предшествует работам. Среднее февраля и марта отмечается в феврале."""
+    jan, feb, mar, apr, may, jun = (date(2025, month, 1) for month in range(1, 7))
+    subject = Metric.ORG_TRAFFIC.value
+    item = CaseSeries(subject, ((jan, 0.0), (feb, 10.0), (mar, 30.0), (may, 40.0), (jun, 60.0)))
+    (block,) = curve_blocks(
+        [item],
+        period_start=feb,
+        period_end=jun,
+        window_a=(feb, mar),
+        window_b=(may, jun),
+        point_a={subject: 20.0},
+        point_b={subject: 50.0},
+    )
+    root = ElementTree.fromstring(block["svg"])
+    paths = root.findall("{*}path")
+    (stroke,) = [node for node in paths if node.get("stroke-width") == "2.4"]
+    first = "M62.0,180.0 L121.2,133.0 L180.4,109.5"
+    second = "M298.8,86.0 L358.0,62.4"
+    assert stroke.get("d") == f"{first} {second}"
+    fills = [node.get("d") for node in paths if node.get("fill", "").startswith("url(")]
+    assert fills == [
+        f"{first} L180.4,180.0 L62.0,180.0 Z",
+        f"{second} L358.0,180.0 L298.8,180.0 Z",
+    ]
+    marks = [
+        (node.get("cx"), node.get("cy"))
+        for node in root.findall("{*}circle")
+        if node.get("stroke") == SUBJECT_COLORS[subject]
+    ]
+    assert marks == [("121.2", "133.0"), ("358.0", "62.4")]
+    labels = [node.text for node in root.findall("{*}text") if node.get("font-size") == "10"]
+    assert labels == ["20", "50"]
+    assert apr not in dict(item.points)
+    assert dict(item.points)[jan] == 0.0
+
+
+def test_point_a_without_measurement_in_window_preserves_history() -> None:
+    jan, feb, mar, apr = _MONTHS
+    item = CaseSeries(_TOP3, ((jan, 0.0), (mar, 10.0), (apr, 20.0)))
+    original = curves_svg([item], period_start=feb, window_a=(feb,))
+    svg = curves_svg([item], period_start=feb, window_a=(feb,), point_a={_TOP3: 100.0})
+    assert svg == original
+    root = ElementTree.fromstring(svg)
+    (stroke,) = [node for node in root.findall("{*}path") if node.get("stroke-width") == "2.4"]
+    assert stroke.get("d") == "M62.0,180.0 M259.3,109.5 L358.0,38.9"
+    assert not any(node.get("stroke") == SUBJECT_COLORS[_TOP3] for node in root.findall("{*}circle"))
+
+
 def test_one_month_does_not_create_a_curve_or_mark() -> None:
     single = CaseSeries(KW_TOP10, ((_MONTHS[2], 175.0),))
     single_svg = curves_svg(

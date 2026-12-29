@@ -109,12 +109,12 @@ def curves_svg(
     measured = {month for item in drawable for month, _ in item.points}
     # Заполняем только шкалу. Пустое деление не создаёт измерения в ряду.
     months = calendar_axis(min(measured), max(measured), grouping.months)
-    # Потолок шкалы считается и по точкам А и Б: крайние узлы линии — это они,
-    # и «454» при месячном максимуме «400» вылезал за верхнюю кромку холста
-    # (найдено на `client-09.example`, квартальный и годовой шаг).
+    starts = {item.subject: _a_index(item, window_a) for item in drawable}
+    a_values = {key: value for key, value in (point_a or {}).items() if starts.get(key) is not None}
+    # Запас высоты учитывает отображаемые значения вердикта на всех шагах.
     edges = [
         value
-        for values in ((point_a or {}), (point_b or {}))
+        for values in (a_values, (point_b or {}))
         for item in drawable
         if (value := values.get(item.subject)) is not None
     ]
@@ -141,7 +141,8 @@ def curves_svg(
                 months,
                 top,
                 filled=index == 0,
-                starts_at=(point_a or {}).get(item.subject),
+                start_index=starts[item.subject],
+                starts_at=a_values.get(item.subject),
                 ends_at=(point_b or {}).get(item.subject),
             )
         )
@@ -153,7 +154,7 @@ def curves_svg(
     marks: list[Mark] = []
     for item in drawable:
         for point, mark in (
-            _point_mark(item, months, top, window_a, (point_a or {}).get(item.subject), "end"),
+            _point_mark(item, months, top, window_a, a_values.get(item.subject), "end", starts[item.subject]),
             _point_mark(item, months, top, window_b, (point_b or {}).get(item.subject), "start"),
         ):
             parts.append(point)
@@ -278,28 +279,26 @@ def _before_start(months: Sequence[date], period_start: date) -> str:
     )
 
 
+def _a_index(item: CaseSeries, window: Sequence[date]) -> int | None:
+    """Первый измеренный период этой метрики в окне А, включая настоящий ноль."""
+    return next((i for i, (month, _) in enumerate(item.points) if month in window), None)
+
+
 def _curve(
     item: CaseSeries,
     months: Sequence[date],
     top: float,
     *,
     filled: bool,
+    start_index: int | None,
     starts_at: float | None = None,
     ends_at: float | None = None,
 ) -> str:
-    """Кривая от точки А к точке Б: края — величины вердикта, середина — месяцы.
-
-    Решение владельца 16.09.2026: «график рисуется линией, которая ломается по
-    данным по месяцам, от точки А к точке Б». Прежде линия начиналась первым
-    измеренным месяцем и кончалась последним, а таблица показывала средние по
-    окнам — и числа под рисунком не находили себе места на нём. Теперь крайние
-    узлы линии это ровно точки А и Б, то есть те же числа, что в таблице; всё,
-    что между ними, по-прежнему измеренные месяцы без сглаживания.
-    """
+    """Узлы А и Б получают значения вердикта (Z32). История до А сохраняется."""
     color = SUBJECT_COLORS[item.subject]
     values = [value for _, value in item.points]
-    if starts_at is not None and values:
-        values[0] = starts_at
+    if starts_at is not None and start_index is not None:
+        values[start_index] = starts_at
     if ends_at is not None and values:
         values[-1] = ends_at
     positions = {month: index for index, month in enumerate(months)}
@@ -358,6 +357,7 @@ def _point_mark(
     window: Sequence[date],
     value: float | None,
     side: str,
+    index: int | None = -1,
 ) -> tuple[str, Mark | None]:
     """Точка А или Б на рисунке: уровень среднего по окну, а не месяц.
 
@@ -368,11 +368,10 @@ def _point_mark(
     ничего (`classify/points.py`), — поэтому рисунок стал показывать ТО ЖЕ, что
     таблица: уровень точки внутри своего окна (Z32).
 
-    Кружки А и Б стоят на первом и последнем узлах своего ряда. Месяц задаёт
-    положение по горизонтали, а значение вердикта задаёт высоту и подпись.
+    А стоит на первом измерении ряда в своём окне, Б — на последнем узле ряда.
     """
     present = [month for month in window if month in months]
-    if not present or value is None:
+    if not present or value is None or index is None:
         return "", None
     y = _y(value, top)
     color = SUBJECT_COLORS[item.subject]
@@ -382,7 +381,7 @@ def _point_mark(
     body = number(value)
     width = len(body) * DIGIT_WIDTH
     # Общая ось может быть шире собственного ряда метрики с обеих сторон.
-    edge = _x(item.points[0 if side == "end" else -1][0], months)
+    edge = _x(item.points[index][0], months)
     glyph = mark_glyph(edge, y, color)
     # Подпись уходит от линии: у конца — вправо, в свободное поле; у начала —
     # влево, потому что справа от него сразу идёт кривая. Не помещается —
