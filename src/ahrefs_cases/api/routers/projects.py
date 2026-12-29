@@ -34,7 +34,7 @@ from ahrefs_cases.cases.builder import chart_series
 from ahrefs_cases.cases.format import growth, number
 from ahrefs_cases.cases.model import CASE_SUBJECTS, SUBJECT_LABELS, Change, Period, late_point_a
 from ahrefs_cases.classify.deltas import delta_of
-from ahrefs_cases.classify.points import window_from
+from ahrefs_cases.classify.points import stored_months, window_from
 from ahrefs_cases.classify.rules import SUPPORTING_METRICS
 from ahrefs_cases.classify.rulesets import NO_ACTIVE_RULESET, active_ruleset
 from ahrefs_cases.classify.series import bought_countries, load_series
@@ -328,6 +328,9 @@ def _window(payload: dict[str, Any] | None, *, forward: bool) -> list[date]:
     if not payload:
         return []
     try:
+        measured = stored_months(payload)
+        if measured is not None:
+            return list(measured)
         anchor = date.fromisoformat(str(payload["at"]))
         months = int(payload["months_used"])
     except (KeyError, TypeError, ValueError):

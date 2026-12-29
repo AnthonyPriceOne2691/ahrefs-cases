@@ -115,7 +115,8 @@ async def test_card_pdf_fill(monkeypatch: pytest.MonkeyPatch) -> None:
     session = AsyncMock(spec=AsyncSession)
     session.get.return_value = project
     stored = SimpleNamespace(point_a=payload(0), point_b=payload(-1))
-    monkeypatch.setattr(projects, "_active_verdict", AsyncMock(return_value=stored))
+    ruleset = SimpleNamespace(version=verdict.ruleset_version)
+    monkeypatch.setattr(projects, "_active_verdict", AsyncMock(return_value=(ruleset, stored)))
     load = AsyncMock(return_value=series)
     monkeypatch.setattr(projects, "load_series", load)
     blocks = await projects.project_charts(project.id, session, source=MetricSource.FIXTURE)

@@ -317,9 +317,12 @@ def source_mismatch(stored: MetricSource | None, shown: MetricSource) -> str | N
 
 
 def _point_json(point: points_module.Point) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "at": point.at.isoformat(),
         "months_used": point.months_used,
         "values": {metric.value: value for metric, value in point.values.items()},
         "derived": dict(point.derived),
     }
+    if point.months is not None:
+        payload["months"] = [month.isoformat() for month in point.months]
+    return payload
