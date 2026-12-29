@@ -11,7 +11,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ahrefs_cases import config
-from ahrefs_cases.collect import runner
+from ahrefs_cases.collect import execute, runner
 from ahrefs_cases.collect.budget import reserved_units, run_spend
 from ahrefs_cases.collect.endpoints import EndpointSpec
 from ahrefs_cases.collect.fixtures.provider import AhrefsFixture
@@ -290,3 +290,30 @@ async def test_stop_during_first_request_blocks_waiting_tasks(
         assert await reserved_units(session) == 0
         stored = select(Project.domain).join(MetricPoint).distinct()
         assert list(await session.scalars(stored)) == provider.calls
+
+
+async def test_storage_failure_stops_new_purchases(
+    sessions: async_sessionmaker[AsyncSession],
+    projects: list[Project],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """После ошибки записи следующая порция не должна уйти поставщику."""
+    monkeypatch.setattr(config.ahrefs, "checkpoint_every", 1)
+    monkeypatch.setattr(config.ahrefs, "max_parallel", 3)
+    provider = CountingProvider()
+    reason = "сбой записи результата"
+    store = AsyncMock(side_effect=RuntimeError(reason))
+    monkeypatch.setattr(execute, "store_outcome", store)
+    async with sessions() as session:
+        with pytest.raises(RuntimeError, match=reason):
+            await runner.collect_projects(
+                session, projects, provider, now=_NOW, quota=FixtureQuota()
+            )
+    store.assert_awaited_once()
+    assert len(provider.calls) == 1
+    async with sessions() as session:
+        failed = (await session.scalars(select(Run))).one()
+        assert failed.status is RunStatus.FAILED
+        assert reason in failed.error
+        assert failed.finished_at is not None
+        assert await reserved_units(session) == 0

@@ -277,6 +277,8 @@ async def _stage2(run_id: int, *, only: list[int] | None = None) -> str:
 
         second = await collect_stage2(session, candidates, run=run, windows=windows)
         await session.commit()
+        if second.status not in (RunStatus.DONE.value, RunStatus.PARTIAL.value):
+            return second.error or f"шаг 2 остановлен ({second.status})"
         groups = await _classify(session)
         chosen = await _with_case(session, only)
         lines = [
@@ -461,9 +463,7 @@ async def _run_guarded(run_id: int, work: object) -> None:
     и без метки их строки в логе не разделить. Ручной `extra={"run_id": …}`
     ниже оставлен намеренно — он не мешает и читается на месте.
 
-    Вся работа — под замком работы, и хвост после `finish_run` тоже: задача ещё
-    раздаёт месяцы кампаниям и пересчитывает группы, и удаление проекта в нём
-    уронило бы её, а `_finish` переписал бы честный `done` в `failed`.
+    Замок защищает от удаления проекта до завершения пересчёта групп.
     """
     with run_context(run_id):
         try:
@@ -481,10 +481,8 @@ async def _run_guarded(run_id: int, work: object) -> None:
 async def _finish(run_id: int, status: RunStatus, note: str, *, only_if_open: bool = False) -> None:
     """Записать исход прогона. Отдельной сессией: прежняя могла умереть с задачей.
 
-    `only_if_open` — для успешного пути: прогон сбора закрывает себя сам и
-    может закончиться `partial` (часть доменов пропущена) или быть отклонён
-    квотой. Переписывать такой исход на `done` значило бы стереть то, что
-    журнал сказал честно.
+    `only_if_open` сохраняет частичный исход и причину отказа квоты
+    при штатном завершении фоновой задачи.
     """
     async with get_sessionmaker()() as session:
         run = await session.get(Run, run_id)
