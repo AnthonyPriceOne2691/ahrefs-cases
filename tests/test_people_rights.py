@@ -13,7 +13,8 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from PIL import Image
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
+from tests.owned_rows import active_versions, delete_owned, drop_ruleset, own_active_ruleset
 
 from ahrefs_cases import config
 from ahrefs_cases.api import security
@@ -29,26 +30,43 @@ LOGIN = "/api/auth/login"
 ME = "/api/auth/me"
 INITIAL = "synthetic-initial-2466"
 REPLACEMENT = "synthetic-replacement-2466"
-DOMAIN = "other.people.example"
+DOMAIN = f"other-{uuid4().hex}.people.example"
 OWNER = "other@people.example"
+RULESET = f"people-{uuid4().hex}"
+
+
+@pytest.fixture
+async def db_session(migrated_db: None) -> AsyncIterator[AsyncSession]:
+    """Приложение и подготовка данных работают в независимых транзакциях PostgreSQL."""
+    factory = storage_session.get_sessionmaker()
+    emails: list[str] = []
+    try:
+        async with factory() as session:
+            session.info["people_emails"] = emails
+            yield session
+    finally:
+        async with factory.begin() as cleanup:
+            await delete_owned(cleanup, domains=(DOMAIN,), emails=tuple(emails))
+            await drop_ruleset(cleanup, RULESET)
+        async with factory() as check:
+            projects = select(db.Project.id).where(db.Project.domain == DOMAIN)
+            people = select(db.User.id).where(db.User.email.in_(emails))
+            assert await check.scalar(projects) is None
+            assert await check.scalar(people) is None
 
 
 @pytest.fixture
 async def client(
-    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    migrated_db: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> AsyncIterator[AsyncClient]:
-    """Каждый запрос получает свою сессию внутри откатываемой транзакции стенда."""
-    connection = await db_session.connection()
-    factory = async_sessionmaker(
-        connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
-    )
-    monkeypatch.setattr(storage_session, "get_sessionmaker", lambda: factory)
+    """Штатное приложение с временными каталогами и тестовой подписью."""
     monkeypatch.setattr(config.auth, "jwt_secret", uuid4().hex)
     monkeypatch.setattr(config.export, "output_dir", tmp_path)
     monkeypatch.setattr(config.export, "screenshots_dir", tmp_path / "screens")
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as http:
-        yield http
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=transport, base_url="http://test") as http:
+            yield http
 
 
 @pytest.fixture
@@ -65,8 +83,14 @@ async def project(db_session: AsyncSession) -> db.Project:
         publishable=True,
         brief={"goals": "исходная цель"},
     )
-    db_session.add_all([row, db.Ruleset(version="people-2466", payload={}, is_active=True)])
-    await db_session.flush()
+    if not await active_versions(db_session):
+        await own_active_ruleset(db_session, RULESET)
+    db_session.add(row)
+    await db_session.commit()
+    async with storage_session.get_sessionmaker()() as check:
+        stored = await check.get(db.Project, row.id)
+        assert stored is not None
+        assert stored.domain == DOMAIN
     return row
 
 
@@ -79,14 +103,13 @@ async def _person(
         group=group,
         permissions=rights,
     )
+    session.info["people_emails"].append(person.email)
     session.add(person)
-    await session.flush()
+    await session.commit()
     return person
 
 
-async def _login(
-    client: AsyncClient, person: db.User, password: str = INITIAL
-) -> dict[str, str]:
+async def _login(client: AsyncClient, person: db.User, password: str = INITIAL) -> dict[str, str]:
     response = await client.post(LOGIN, json={"email": person.email, "password": password})
     assert response.status_code == 200
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
@@ -108,7 +131,7 @@ async def test_disabled_open_tab(
     path = f"/api/projects/{project.id}"
     assert (await client.get(path, headers=headers)).status_code == 200
     person.is_active = False
-    await db_session.flush()
+    await db_session.commit()
     response = await client.patch(f"{path}/brief", headers=headers, json={"nda": True})
     assert response.status_code == 401
     assert (await client.get(path, headers=headers)).status_code == 401
@@ -132,7 +155,7 @@ async def test_group_change_in_open_tab(
     path = f"/api/projects/{project.id}"
     assert (await client.get(f"{path}/deletion", headers=headers)).status_code == 200
     person.group = UserGroup.USER
-    await db_session.flush()
+    await db_session.commit()
     assert (await client.delete(path, headers=headers)).status_code == 403
     current = await client.get(ME, headers=headers)
     assert current.status_code == 200
@@ -142,9 +165,9 @@ async def test_group_change_in_open_tab(
     await _unchanged(db_session, project)
 
 
-async def test_last_manager_cannot_delete_self(
-    client: AsyncClient, db_session: AsyncSession
-) -> None:
+async def test_last_manager_keeps_access(client: AsyncClient, db_session: AsyncSession) -> None:
+    """Для сценария нужна временная база без других учётных записей."""
+    assert await db_session.scalar(select(db.User.id).limit(1)) is None
     manager = await _person(db_session, UserGroup.ENGINEER)
     headers = await _login(client, manager)
     assert (await client.get("/api/users/rights", headers=headers)).status_code == 200
@@ -188,7 +211,7 @@ async def test_running_project_cannot_be_deleted(
     await db_session.flush()
     item = db.RunItem(run_id=run.id, project_id=project.id, outcome=RunItemOutcome.OK)
     db_session.add(item)
-    await db_session.flush()
+    await db_session.commit()
     response = await client.delete(f"/api/projects/{project.id}", headers=headers)
     assert response.status_code == 409
     assert f"прогон {run.id}" in response.json()["detail"]
@@ -213,7 +236,8 @@ async def test_screenshot_permissions(
     viewer_headers = await _login(client, viewer)
     refused = await client.post(path, headers=viewer_headers, content=raw)
     assert refused.status_code == 403
-    assert await db_session.scalar(select(ProjectScreenshot.id)) is None
+    shots = select(ProjectScreenshot).where(ProjectScreenshot.project_id == project.id)
+    assert await db_session.scalar(shots) is None
     upload = await client.post(path, headers=await _login(client, author), content=raw)
     assert upload.status_code == 201
     shot_id = upload.json()["id"]
@@ -224,7 +248,7 @@ async def test_screenshot_permissions(
     assert blocked.status_code == 403
     assert not blocked.content.startswith(b"\x89PNG")
     assert (await client.delete(shot, headers=viewer_headers)).status_code == 403
-    row = (await db_session.scalars(select(ProjectScreenshot))).one()
+    row = (await db_session.scalars(shots)).one()
     assert (row.id, row.project_id, row.uploaded_by) == (shot_id, project.id, author.id)
     assert (await client.get(image, headers=viewer_headers)).status_code == 200
 
@@ -234,7 +258,8 @@ async def test_pack_requires_read(
 ) -> None:
     reader = await _person(db_session)
     denied = await _person(db_session, read=False)
-    ruleset_id = await db_session.scalar(select(db.Ruleset.id))
+    active = select(db.Ruleset.id).where(db.Ruleset.is_active.is_(True))
+    ruleset_id = (await db_session.scalars(active)).one()
     verdict = db.Verdict(
         project_id=project.id, ruleset_id=ruleset_id, group=Group.GOOD, source=MetricSource.FIXTURE
     )
@@ -248,7 +273,7 @@ async def test_pack_requires_read(
     pdf = tmp_path / f"{DOMAIN} — Кейс.pdf"
     pdf.write_bytes(b"%PDF-1.7\nfixture\n%%EOF")
     artifact = await store_artifact(db_session, case_id=case.id, path=pdf)
-    await db_session.flush()
+    await db_session.commit()
     digest = artifact.checksum
     archive = tmp_path / "кейсы-2026-09-11.zip"
     with ZipFile(archive, "w") as bundle:
@@ -274,7 +299,7 @@ async def test_old_password_after_replacement(client: AsyncClient, db_session: A
     await _login(client, person)
     changed = security.hash_password(REPLACEMENT)
     person.password_hash = changed
-    await db_session.flush()
+    await db_session.commit()
     refused = await client.post(LOGIN, json={"email": person.email, "password": INITIAL})
     assert refused.status_code == 401
     assert "access_token" not in refused.json()
