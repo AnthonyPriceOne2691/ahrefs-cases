@@ -210,7 +210,13 @@ async def _add_project(
 
 async def _old_domain(session: AsyncSession, ruleset: Ruleset) -> Project:
     # Один клиент и те же даты, но у старого домена собственная падающая серия.
-    old = await _add_project(session, "old-domain.example", MONTHS, (900, 900, 900, 900, 90, 90), 15)
+    old = await _add_project(
+        session,
+        "old-domain.example",
+        MONTHS,
+        (900, 900, 900, 900, 90, 90),
+        15,
+    )
     decision = await classify_project(session, old, ruleset, source=SOURCE, today=date(2026, 1, 1))
     assert decision.group is Group.POOR
     return old
@@ -302,7 +308,8 @@ def _check_print(case: CaseData, card: ProjectCard, example: Example, graphs: li
     assert f"{example.window_a[0]:%m.%Y} — {example.window_b[-1]:%m.%Y}" in sheet
     assert card.verdict is not None
     assert card.verdict.points_note in sheet
-    table = ElementTree.fromstring("<table>" + sheet.split("<table>", 1)[1].split("</table>", 1)[0] + "</table>")
+    body = sheet.split("<table>", 1)[1].split("</table>", 1)[0]
+    table = ElementTree.fromstring(f"<table>{body}</table>")
     printed = [
         tuple("".join(cell.itertext()).strip() for cell in row.findall("td"))
         for row in table.findall("tbody/tr")
