@@ -28,7 +28,7 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     db = AsyncMock(spec=AsyncSession)
     db.get.return_value = Run(id=7, params_snapshot={"pack": KEPT})
     rows = MagicMock()
-    rows.scalars.return_value = [hashlib.sha256(PDF).hexdigest()]
+    rows.all.return_value = [(hashlib.sha256(PDF).hexdigest(), False, True)]
     db.execute.return_value = rows
     return db
 
@@ -118,7 +118,7 @@ async def test_deleted_case_keeps_its_reason(tmp_path: Path, session: AsyncMock)
     path = tmp_path / "кейсы.zip"
     _write(path, "valid")
     _write(tmp_path / KEPT, "valid")
-    session.execute.return_value.scalars.return_value = []
+    session.execute.return_value.all.return_value = []
     assert await holds_deleted_case(session, path, without=23)
     state = await cases.pack_state(session)
     assert state.exists

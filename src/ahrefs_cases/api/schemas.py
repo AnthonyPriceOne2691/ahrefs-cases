@@ -182,9 +182,9 @@ class PackView(BaseModel):
     note: str
     """Что видит человек: когда собрана пачка, почему её нет или не отдаём."""
 
-    outdated: Literal["project_deleted"] | None = None
-    """Почему пачку не отдают: `project_deleted` — в ней кейс удалённого проекта
-    (копия PDF в архиве пережила удаление). Лечится пересборкой кейсов."""
+    outdated: Literal["project_deleted", "publication_revoked"] | None = None
+    """Пачку нужно пересобрать после удаления проекта (`project_deleted`)
+    или отзыва разрешения на публикацию публичной сборки (`publication_revoked`)."""
 
 
 class ProjectDeletion(BaseModel):

@@ -170,6 +170,8 @@ def pack_warning(check: PackCheck, deleted_note: str = PACK_OF_DELETED) -> str |
     if check.unusable:
         reason = "архив не читается" if check.count is None else "в архиве нет PDF"
         return f"{reason} — соберите пачку кейсов заново"
+    if check.publication_revoked:
+        return "в пачке кейс, который стал непубличным — пересоберите кейсы"
     return deleted_note if check.deleted else None
 
 
@@ -198,7 +200,11 @@ async def pack_state(session: SessionDep) -> PackView:
         size_bytes=stat.st_size,
         built_at=datetime.fromtimestamp(stat.st_mtime, tz=UTC),
         note=warning or "архив собран последней сборкой кейсов",
-        outdated="project_deleted" if check.deleted else None,
+        outdated=(
+            "publication_revoked"
+            if check.publication_revoked
+            else "project_deleted" if check.deleted else None
+        ),
     )
 
 

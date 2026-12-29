@@ -21,6 +21,7 @@ from typing import Any
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ahrefs_cases.cases.freshness import missing_publication_warning
 from ahrefs_cases.export.archive import _packed_pdfs
 from ahrefs_cases.storage.models import Case, CaseArtifact, MetricPoint, Project, RunItem, Verdict
 
@@ -129,6 +130,7 @@ class PackCheck:
 
     count: int | None
     deleted: bool = False
+    publication_revoked: bool = False
 
     @property
     def unusable(self) -> bool:
@@ -153,14 +155,23 @@ async def check_pack(session: AsyncSession, pack: Path, *, without: int | None =
     if not sums:
         return PackCheck(count)
     stmt = (
-        select(CaseArtifact.checksum)
+        select(CaseArtifact.checksum, Case.anonymized, Project.publishable)
+        .select_from(CaseArtifact)
         .join(Case, Case.id == CaseArtifact.case_id)
+        .join(Project, Project.id == Case.project_id)
         .where(CaseArtifact.checksum.in_(sums))
     )
     if without is not None:
         stmt = stmt.where(Case.project_id != without)
-    missing = sums - set((await session.execute(stmt)).scalars())
-    return PackCheck(count, deleted=bool(missing))
+    # Одинаковый PDF бывает у нескольких кампаний. Проверяем каждую запись,
+    # даже если у другой кампании с той же суммой разрешение осталось.
+    found: set[str] = set()
+    revoked = False
+    for checksum, anonymized, publishable in (await session.execute(stmt)).all():
+        found.add(checksum)
+        if missing_publication_warning(anonymized=anonymized, publishable=publishable):
+            revoked = True
+    return PackCheck(count, deleted=bool(sums - found), publication_revoked=revoked)
 
 
 async def holds_deleted_case(
