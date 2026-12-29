@@ -356,7 +356,7 @@ def young_verdict(project_id: int, writer: Callable[[Ask], Any]) -> None:
 def test_card_and_sheet_name_the_month_of_point_a_of_a_young_site(
     client: TestClient, young_verdict: None, project_id: int, writer: Callable[[Ask], Any]
 ) -> None:
-    """M160: у сайта моложе периода карточка и лист называют месяц точки А одним правилом (L258)."""
+    """M160: карточка и лист одинаково называют начало окна поздней точки А (L258)."""
     known = _card(client, project_id)["brief_known"]
 
     async def _sheet(session: AsyncSession) -> str:
@@ -368,9 +368,8 @@ def test_card_and_sheet_name_the_month_of_point_a_of_a_young_site(
         rows = {row.label: row.value for section in brief_sections(case) for row in section.rows}
         return rows["Вид проекта"]
 
-    assert known["project_kind"] == (
-        "Рост существующего сайта (трафик в 09.2025, первом месяце данных Ahrefs, — 2\u00a0487)"
-    )
+    expected = "Рост существующего сайта (трафик в точке А, с 09.2025, — 2\u00a0487)"
+    assert known["project_kind"] == expected
     assert writer(_sheet) == known["project_kind"]
 
 

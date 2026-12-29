@@ -132,6 +132,21 @@ EXAMPLES = (
 )
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (0.0, "0\u00a0%"),
+        (-0.04, "0\u00a0%"),
+        (0.04, "0\u00a0%"),
+        (12300.0, "+12\u00a0300\u00a0%"),
+    ],
+)
+def test_percent_matches_hand_calculation(value: float, expected: str) -> None:
+    from ahrefs_cases.cases.format import percent
+
+    assert percent(value) == expected
+
+
 def _ruleset() -> Ruleset:
     supporting = {
         "refdomains_growth_pct_min": 20.0,
@@ -261,7 +276,8 @@ def _check_card(card: ProjectCard, example: Example) -> None:
     assert checks[0].fact == example.confirmations
     assert checks[0].threshold == 2
     if example.name == "missing-january":
-        assert "в 02.2025" in card.brief_known["project_kind"]
+        expected = "Рост существующего сайта (трафик в точке А, с 02.2025, — 100)"
+        assert card.brief_known["project_kind"] == expected
 
 
 def _check_marks(svg: str, example: Example) -> None:
