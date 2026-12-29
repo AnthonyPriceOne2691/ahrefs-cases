@@ -14,6 +14,7 @@ from ahrefs_cases.api.routers.projects import list_projects, project_card
 from ahrefs_cases.classify.recalc import recalc
 from ahrefs_cases.classify.rulesets import seed_thresholds
 from ahrefs_cases.classify.verdicts import classify_project
+from ahrefs_cases.export.html_renderer import POINTS_NOTE
 from ahrefs_cases.intake.accept import accept, read_upload
 from ahrefs_cases.storage import Group, Metric, MetricSource
 from ahrefs_cases.storage.models.metric_point import MetricPoint
@@ -57,6 +58,9 @@ async def _check_views(
     assert card.verdict is not None
     assert card.verdict.group == rows[0].group
     assert (NOTE in card.verdict.points_note) == (expected is not None)
+    assert card.verdict.points_note.endswith(POINTS_NOTE)
+    if expected is None:
+        assert card.verdict.points_note == POINTS_NOTE
     assert card.source_mismatch is None
 
 

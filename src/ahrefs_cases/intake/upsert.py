@@ -45,9 +45,9 @@ async def upsert_projects(session: AsyncSession, drafts: list[ProjectDraft]) -> 
 
     existing = await _load_existing(session, drafts)
     changed = [
-        project.id
+        saved.id
         for draft in drafts
-        if (project := existing.get(draft.key)) is not None and project.period_end != draft.period_end
+        if (saved := existing.get(draft.key)) is not None and saved.period_end != draft.period_end
     ]
     if changed:
         await _mark_legacy_verdicts(session, changed)

@@ -309,10 +309,8 @@ def period_note(project: Project, verdict: Verdict | None) -> str | None:
         return None
     stored = verdict.reasons.get("work_period")
     current = [project.period_start.isoformat(), project.period_end.isoformat()]
-    if stored is None:
-        changed = verdict.reasons.get("period_changed") is True
-    else:
-        changed = stored != current
+    legacy_changed = verdict.reasons.get("period_changed") is True
+    changed = legacy_changed if stored is None else stored != current
     return "посчитано по прежнему периоду" if changed else None
 
 
