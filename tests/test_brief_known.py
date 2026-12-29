@@ -255,11 +255,8 @@ def test_hand_labelled_niche_count() -> None:
 @pytest.mark.parametrize(("niche", "key"), list(HAND_LABELLED_TOPICS.items()))
 def test_topic_matches_hand_labelled_niche(niche: str, key: str | None) -> None:
     labels = {choice.key: choice.label for choice in TOPICS}
-    expected = (
-        f"{labels[key]} (по нише «{niche}»)"
-        if key is not None
-        else f"{niche} (ниша из файла)"
-    )
+    fallback = f"{niche} (ниша из файла)"
+    expected = f"{labels[key]} (по нише «{niche}»)" if key is not None else fallback
     assert _known(niche=niche).get("topic") == expected, niche
 
 
