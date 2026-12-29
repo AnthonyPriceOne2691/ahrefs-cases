@@ -134,6 +134,30 @@ async def test_enqueue_grace_includes_first_minute(
     connection.pipeline.assert_not_called()
 
 
+async def test_empty_origin_keeps_queued_run_open(
+    db_session: AsyncSession,
+    redis_queue: tuple[Mock, Mock, MagicMock],
+) -> None:
+    connection, job, pipe = redis_queue
+    job.origin = ""
+    author = await system_user(db_session)
+    run = await open_run(db_session, author.id, 1, job_key=KEY)
+    run.created_at = NOW - timedelta(seconds=61)
+    await db_session.flush()
+
+    closed = await reaper.close_orphans(db_session, reaper._asker(connection), NOW)
+    await db_session.refresh(run)
+    assert closed == []
+    assert run.status is RunStatus.QUEUED
+    assert run.finished_at is None
+    assert run.error == ""
+    assert run.params_snapshot["job"] == KEY
+    job.get_status.assert_called_once_with(refresh=False)
+    connection.pipeline.assert_not_called()
+    pipe.lpos.assert_not_called()
+    pipe.execute.assert_not_called()
+
+
 def test_started_job_does_not_need_queue_entry(
     redis_queue: tuple[Mock, Mock, MagicMock],
 ) -> None:
