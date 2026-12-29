@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from io import BytesIO
 from pathlib import Path
+from xml.etree import ElementTree
 from zipfile import ZipFile
 
 import pytest
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from ahrefs_cases.intake.rejections import UnfitSourceError
 from ahrefs_cases.intake.validate import REQUIRED_COLUMNS, validate_table
@@ -53,26 +54,41 @@ def _with_cached_zero(data: bytes) -> bytes:
         for entry in source.infolist():
             content = source.read(entry)
             if entry.filename == "xl/worksheets/sheet1.xml":
-                marker = b"<f>7-7</f><v></v>"
-                assert content.count(marker) == 1
-                content = content.replace(marker, b"<f>7-7</f><v>0</v>")
+                namespace = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+                root = ElementTree.fromstring(content)
+                cells = root.findall(f".//{namespace}c[@r='G5']")
+                assert len(cells) == 1
+                cell = cells[0]
+                assert cell.findtext(f"{namespace}f") == "7-7"
+                value = cell.find(f"{namespace}v")
+                if value is None:
+                    value = ElementTree.SubElement(cell, f"{namespace}v")
+                assert value.text in (None, "")
+                value.text = "0"
+                content = ElementTree.tostring(root, encoding="utf-8")
             target.writestr(entry, content)
-    return output.getvalue()
+    result = output.getvalue()
+    workbook = load_workbook(BytesIO(result), data_only=True)
+    try:
+        sheet = workbook.worksheets[0]
+        assert sheet["G5"].value == 0
+        assert sheet["G2"].value is None
+        assert sheet["G4"].value is None
+    finally:
+        workbook.close()
+    return result
 
 
 def test_uncached_formula_distinct_from_zero_and_blank(tmp_path: Path) -> None:
-    data = _with_cached_zero(
-        _book(
-            [
-                _HEADER,
-                _project("formula", "=4+5"),
-                _project("zero", 0),
-                _project("blank", None),
-                _project("cached", "=7-7"),
-                [*_project("notes", 3), "=2+2"],
-            ]
-        )
-    )
+    rows = [
+        _HEADER,
+        _project("formula", "=4+5"),
+        _project("zero", 0),
+        _project("blank", None),
+        _project("cached", "=7-7"),
+        [*_project("notes", 3), "=2+2"],
+    ]
+    data = _with_cached_zero(_book(rows))
     path = tmp_path / "projects.xlsx"
     path.write_bytes(data)
     stream = BytesIO(data)

@@ -212,9 +212,7 @@ def _clip(name: str) -> str:
     return name if len(name) <= _SEEN_WIDTH else f"{name[:_SEEN_WIDTH]}…"
 
 
-def _report_formulas(
-    row: RawRow, rejections: list[Rejection], notices: list[Notice]
-) -> None:
+def _report_formulas(row: RawRow, rejections: list[Rejection], notices: list[Notice]) -> None:
     """Сохраняем адрес и у отклонённой строки, замечания которой отчёт скрывает."""
     for field, address in row.uncached_formulas:
         detail = (
