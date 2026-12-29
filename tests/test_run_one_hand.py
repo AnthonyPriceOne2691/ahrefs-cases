@@ -335,6 +335,45 @@ async def test_failed_duplicate_cannot_close_owner(
     )
 
 
+async def test_stage_two_plan_failure_preserves_other_owner(
+    pair: tuple[AsyncSession, AsyncSession, int, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Вторая доставка падает при подготовке шага 2 после старта владельца."""
+    owner, other, run_id, project_id = pair
+    run = await owner.get(Run, run_id)
+    assert run is not None and run.status is RunStatus.QUEUED
+    run.params_snapshot = {**run.params_snapshot, "stage": STAGE2}
+    run.projects_total = 7
+    await owner.commit()
+    duplicate = await other.get(Run, run_id, populate_existing=True)
+    assert duplicate is not None and duplicate.status is RunStatus.QUEUED
+    provider = CountingFixture()
+    reason = "сбой построения плана шага 2"
+
+    async def fail_plan(*_args: object, **_kwargs: object) -> None:
+        run.units_estimated = 150
+        run.units_actual = 40
+        await reserve(owner, run_id, 150)
+        await start_run(owner, run)
+        await owner.commit()
+        raise RuntimeError(reason)
+
+    monkeypatch.setitem(runner._PLAN_BUILDERS, 2, fail_plan)
+    async with asyncio.timeout(15):
+        with pytest.raises(RuntimeError, match=reason):
+            await runner.collect_stage2(
+                other, [project_id], provider, run=duplicate, now=_NOW, quota=FixtureQuota()
+            )
+    assert provider.calls == []
+    saved = await other.get(Run, run_id, populate_existing=True)
+    assert saved is not None and saved.status is RunStatus.RUNNING
+    assert saved.started_at == run.started_at and saved.started_at is not None
+    assert saved.finished_at is None and saved.error == ""
+    assert (saved.projects_total, saved.units_estimated, saved.units_actual) == (7, 150, 40)
+    assert await _ledger(other, run_id) == [LedgerKind.RESERVE]
+    assert await run_spend(other, run_id) == 0
+
+
 async def test_unclaimed_queued_job_records_its_failure(
     worker_sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
