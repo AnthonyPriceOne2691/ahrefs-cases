@@ -324,6 +324,27 @@ def test_standalone_rf_survives_next_to_addresses() -> None:
     assert [hit.matched for hit in stoplist.check(case)] == ["рф", "спб", "рф"]
 
 
+@pytest.mark.parametrize(
+    "title",
+    [
+        "https://localhost/catalog.ru",
+        "http://intranet:8080/catalog.by",
+        "https://[::1]/catalog.ru",
+        "https://[2001:db8::1]:443/catalog.рф",
+        "https://localhost?target=shop.su",
+        "https://[::1]/рф?target=shop.by",
+    ],
+)
+def test_url_without_domain_does_not_supply_a_zone_from_its_path(title: str) -> None:
+    assert stoplist.check(_case(title)) == ()
+
+
+@pytest.mark.parametrize("url", ["https://localhost/catalog.ru", "https://[::1]/catalog.рф"])
+def test_url_without_domain_preserves_the_next_valid_host(url: str) -> None:
+    case = _case(f"{url} shop.by")
+    assert stoplist.check(case) == (stoplist.Hit("заголовок", ".by"),)
+
+
 def test_rejected_host_does_not_mark_the_case() -> None:
     assert stoplist.check(_case("bad_name.ru")) == ()
 
