@@ -180,7 +180,21 @@ def test_keywords_total_is_counted_from_the_verdict_buckets() -> None:
     assert case_mismatch(case, _verdict_with_buckets(50.0, 100.0)) is None
 
 
+def test_keyword_redistribution_depends_on_picked_metrics() -> None:
+    """Перенос одного ключа сохраняет сумму, но меняет выбранную корзину."""
+    case = _with_keywords(_case(), before=150.0, after=200.0)
+    verdict = _verdict_with_buckets(50.0, 100.0)
+    values = verdict.point_b["values"]
+    values["kw_top3"] += 1.0
+    values["kw_top4_10"] -= 1.0
+
+    assert case_mismatch(case, verdict) is None
+
+    case.highlights["picked"].append({"subject": "kw_top3", "before": 10.0, "after": 10.0})
+    assert case_mismatch(case, verdict) == "numbers"
+
+
 def test_keywords_total_still_catches_changed_buckets() -> None:
-    """Сверка по корзинам не вслепую: другие корзины — другое число, кейс устарел."""
+    """Изменение общей суммы ключей делает кейс с выбранной суммой устаревшим."""
     case = _with_keywords(_case(), before=150.0, after=200.0)
     assert case_mismatch(case, _verdict_with_buckets(50.0, 900.0)) == "numbers"
