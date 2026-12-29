@@ -37,7 +37,7 @@ from ahrefs_cases.cases import store
 from ahrefs_cases.cases.freshness import case_mismatch
 from ahrefs_cases.classify.rulesets import active_ruleset
 from ahrefs_cases.export.archive import newest_pack
-from ahrefs_cases.export.removal import holds_deleted_case
+from ahrefs_cases.export.removal import PackCheck, check_pack
 from ahrefs_cases.storage.models.case import Case, CaseArtifact
 from ahrefs_cases.storage.models.project import Project
 from ahrefs_cases.storage.models.verdict import Verdict
@@ -164,6 +164,14 @@ PACK_OF_DELETED = "в пачке кейс удалённого проекта �
 """Почему пачку не отдают. Одни слова на состояние и на отказ скачивания."""
 
 
+def pack_warning(check: PackCheck, deleted_note: str = PACK_OF_DELETED) -> str | None:
+    """Одна причина отказа для карточки, скачивания и уведомлений."""
+    if check.unusable:
+        reason = "архив не читается" if check.count is None else "в архиве нет PDF"
+        return f"{reason} — соберите пачку кейсов заново"
+    return deleted_note if check.deleted else None
+
+
 @router.get("/pack", response_model=PackView)
 async def pack_state(session: SessionDep) -> PackView:
     """Что за пачка лежит, когда собрана и можно ли её отдавать.
@@ -178,15 +186,18 @@ async def pack_state(session: SessionDep) -> PackView:
             exists=False,
             note="пачка ещё не собиралась: соберите кейсы, и архив появится здесь",
         )
+    check = await check_pack(session, path)
+    warning = pack_warning(check)
+    if check.unusable:
+        return PackView(exists=False, note=warning or "соберите пачку кейсов заново")
     stat = await anyio.to_thread.run_sync(path.stat)
-    deleted = await holds_deleted_case(session, path)
     return PackView(
         exists=True,
         filename=path.name,
         size_bytes=stat.st_size,
         built_at=datetime.fromtimestamp(stat.st_mtime, tz=UTC),
-        note=PACK_OF_DELETED if deleted else "архив собран последней сборкой кейсов",
-        outdated="project_deleted" if deleted else None,
+        note=warning or "архив собран последней сборкой кейсов",
+        outdated="project_deleted" if check.deleted else None,
     )
 
 
@@ -204,8 +215,9 @@ async def download_pack(session: SessionDep) -> FileResponse:
             status_code=status.HTTP_404_NOT_FOUND,
             detail="пачки кейсов нет: она собирается прогоном сборки кейсов",
         )
-    if await holds_deleted_case(session, path):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=PACK_OF_DELETED)
+    warning = pack_warning(await check_pack(session, path))
+    if warning is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=warning)
     return FileResponse(path, filename=path.name, media_type="application/zip")
 
 
