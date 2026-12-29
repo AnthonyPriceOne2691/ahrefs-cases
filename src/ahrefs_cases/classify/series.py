@@ -30,15 +30,22 @@ async def load_series(
     source: MetricSource,
     *,
     conflicts: set[tuple[Metric, date]] | None = None,
+    countries: set[str] | None = None,
 ) -> MetricSeries:
-    """Свести даты месяца к первой точке и сообщить о расхождениях для вердикта."""
+    """Свести даты месяца к первой точке и сообщить о расхождениях для вердикта.
+
+    Для кейса собираем страны из того же снимка строк, что и значения.
+    Повторный запрос после обновления мог бы назвать страну уже другого ряда.
+    """
     stmt = (
-        select(MetricPoint.metric, MetricPoint.point_date, MetricPoint.value)
+        select(MetricPoint.metric, MetricPoint.point_date, MetricPoint.value, MetricPoint.country)
         .where(MetricPoint.project_id == project_id, MetricPoint.source == source)
         .order_by(MetricPoint.point_date)
     )
     series: dict[Metric, dict[date, float]] = {}
-    for metric, point_date, value in (await session.execute(stmt)).all():
+    for metric, point_date, value, country in (await session.execute(stmt)).all():
+        if countries is not None:
+            countries.add(country)
         month = point_date.replace(day=1)
         by_month = series.setdefault(metric, {})
         first = by_month.setdefault(month, float(value))

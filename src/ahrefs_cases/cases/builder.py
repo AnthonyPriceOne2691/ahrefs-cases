@@ -51,7 +51,7 @@ from ahrefs_cases.classify.deltas import between
 from ahrefs_cases.classify.points import KW_TOP10, Point, stored_months
 from ahrefs_cases.classify.recalc import ruleset_by_version
 from ahrefs_cases.classify.rulesets import active_ruleset, thresholds_of
-from ahrefs_cases.classify.series import MetricSeries, bought_countries, load_series
+from ahrefs_cases.classify.series import MetricSeries, load_series
 from ahrefs_cases.classify.thresholds import Windows
 from ahrefs_cases.collect.cache import next_campaign_start
 from ahrefs_cases.collect.run_journal import failure_reason
@@ -367,14 +367,15 @@ async def _attempt(
     if mismatch is not None:
         return _mismatch(project, mismatch, rows=verdict.source)
 
-    series = await load_series(session, project.id, source)
+    countries: set[str] = set()
+    series = await load_series(session, project.id, source, countries=countries)
     view = VerdictView.of(verdict, version)
     next_start = await next_campaign_start(session, project)
     diverged = numbers_mismatch(project, view, series, windows, next_start=next_start)
     if diverged is not None:
         return _mismatch(project, diverged, rows=verdict.source)
 
-    note = rows_note(project.geo, await bought_countries(session, project.id, source))
+    note = rows_note(project.geo, tuple(sorted(countries)))
     # Конец измерения — тем же днём и той же соседней кампанией, что у сверки выше (Z75).
     after_end = AfterEnd.measured(
         project.period_end,
