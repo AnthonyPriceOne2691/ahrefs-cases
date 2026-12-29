@@ -14,9 +14,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from PIL import ImageFile
 from weasyprint import HTML
@@ -34,6 +37,8 @@ from ahrefs_cases.storage.screenshots import STORED, ScreenshotRejectedError, en
 # картинку отвергает, а не дорисовывает: возвращаем умолчание Pillow.
 ImageFile.LOAD_TRUNCATED_IMAGES = False
 
+_MAX_NAME_BYTES = 255
+_COUNTER_BYTES = len(f" ({sys.maxsize})")
 _UNSAFE_IN_NAME = re.compile(r"[^\w.\- ]+", re.UNICODE)
 """Пробел разрешён: «сайт в нише travel — Кейс.pdf» — имя из ТЗ, а не slug."""
 
@@ -119,11 +124,33 @@ def render_pdf(
     # кейс собрали заново» от «другой кейс с тем же именем».
     content = document.write_pdf()
     wanted = filename(case)
-    same = _same_content(directory, wanted, content)
-    target = same or directory / unique_name(wanted, _taken_in(directory))
-    if same is None:
-        target.write_bytes(content)
+    target = _publish_pdf(directory, wanted, content)
     return RenderedCase(path=target, pages=len(document.pages))
+
+
+def _publish_pdf(directory: Path, wanted: str, content: bytes) -> Path:
+    """Опубликовать целый PDF, сохранив все ранее выданные файлы."""
+    used = _taken_in(directory)
+    same = _same_content(directory, wanted, content)
+    if same is not None:
+        return same
+
+    # Временный каталог на том же томе. До закрытия файла его нет среди PDF выдачи.
+    with TemporaryDirectory(dir=directory, prefix=".render-") as temporary:
+        staged = Path(temporary) / "content.tmp"
+        if staged.write_bytes(content) != len(content):
+            raise OSError("Не удалось записать PDF целиком")
+        while True:
+            target = directory / unique_name(wanted, used)
+            try:
+                # Файловая система занимает имя одной операцией без замены.
+                target.hardlink_to(staged)
+            except FileExistsError:
+                # Другая сборка успела первой. unique_name уже учла занятое имя.
+                if target.is_file() and target.read_bytes() == content:
+                    return target
+            else:
+                return target
 
 
 def _taken_in(directory: Path) -> set[str]:
@@ -151,7 +178,10 @@ def _same_content(directory: Path, wanted: str, content: bytes) -> Path | None:
     нельзя.
     """
     stem, _, suffix = wanted.rpartition(".")
-    for candidate in sorted(directory.glob(f"{stem}*.{suffix}")):
+    pattern = re.compile(rf"{re.escape(stem)}(?: \([1-9][0-9]*\))?\.{re.escape(suffix)}")
+    for candidate in sorted(directory.iterdir()):
+        if not pattern.fullmatch(candidate.name):
+            continue
         if candidate.is_file() and candidate.read_bytes() == content:
             return candidate
     return None
@@ -179,6 +209,26 @@ def unique_name(name: str, used: set[str]) -> str:
     return candidate
 
 
+def _bounded_name(domain: str, suffix: str) -> str:
+    """Оставить место для версии, расширения и счётчика при совпадении имён.
+
+    Начало и конец длинного домена остаются читаемыми. Отпечаток различает
+    домены, у которых отличается только сокращённая середина.
+    """
+    encoded = domain.encode("utf-8")
+    budget = _MAX_NAME_BYTES - _COUNTER_BYTES - len(suffix.encode("utf-8"))
+    if len(encoded) <= budget:
+        return domain + suffix
+    mark = f"~{hashlib.sha256(encoded).hexdigest()[:12]}~"
+    available = budget - len(mark)
+    left = available // 2
+    right = available - left
+    # На границе среза отбрасываем только неполный символ UTF-8.
+    head = encoded[:left].decode("utf-8", errors="ignore")
+    tail = encoded[-right:].decode("utf-8", errors="ignore")
+    return f"{head}{mark}{tail}{suffix}"
+
+
 def filename(case: CaseData) -> str:
     """Имя файла: «домен — Кейс vN.pdf».
 
@@ -200,4 +250,4 @@ def filename(case: CaseData) -> str:
     named = case.domain.strip() or case.title.strip()
     stem = _UNSAFE_IN_NAME.sub(" ", named).strip()
     suffix = f" v{case.version}" if case.version else ""
-    return f"{stem or 'Сайт'} — Кейс{suffix}.pdf"
+    return _bounded_name(stem or "Сайт", f" — Кейс{suffix}.pdf")

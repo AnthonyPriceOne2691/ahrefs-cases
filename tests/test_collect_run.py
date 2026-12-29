@@ -23,6 +23,8 @@ from ahrefs_cases import config
 from ahrefs_cases.collect.cache import REMEMBERED_EMPTY, empty_since
 from ahrefs_cases.collect.endpoints import METRICS_HISTORY
 from ahrefs_cases.collect.fixtures.provider import AhrefsFixture
+from ahrefs_cases.collect.fixtures.scenarios import ScenarioName
+from ahrefs_cases.collect.fixtures.table import ScenarioTable
 from ahrefs_cases.collect.quota import FixtureQuota
 from ahrefs_cases.collect.run_journal import CASES, add_item, finish_run, open_run, system_user
 from ahrefs_cases.collect.runner import collect_all, collect_projects
@@ -50,6 +52,26 @@ BIG_QUOTA = FixtureQuota(left=200_000)
 покрывает**: по замеренной цене он стоит N units. Это отдельная находка
 и отдельный тест (`test_hundred_domains_do_not_fit_customer_budget`); здесь же
 проверяется механика сбора, и подменять её проверкой бюджета нельзя."""
+
+
+class CollectionFixture(AhrefsFixture):
+    """Семь форм истории для сотни доменов и отдельные случаи B9 и B11."""
+
+    def __init__(self) -> None:
+        forms = (
+            ScenarioName.STEADY_GROWTH,
+            ScenarioName.WEAK_GROWTH,
+            ScenarioName.DECLINE,
+            ScenarioName.SHORT_HISTORY,
+            ScenarioName.DATA_HOLE,
+            ScenarioName.LATE_DROP,
+            ScenarioName.BACKLINK_SPIKE,
+        )
+        assignments = {f"d{i}.example.com": forms[i % len(forms)] for i in range(DOMAINS)}
+        assignments["empty.example.com"] = ScenarioName.EMPTY
+        assignments["young.example.com"] = ScenarioName.EMPTY
+        assignments["short.example.com"] = ScenarioName.SHORT_HISTORY
+        super().__init__(table=ScenarioTable(assignments=assignments, seed=42))
 
 
 @pytest.fixture(autouse=True)
@@ -88,7 +110,7 @@ async def test_hundred_domains_collected_without_network(
     """B6: сто синтетических доменов проходят целиком, серии оказываются в базе."""
     await _load(db_session, tmp_path, [f"d{index}.example.com" for index in range(DOMAINS)])
 
-    report = await collect_all(db_session, AhrefsFixture(), quota=BIG_QUOTA)
+    report = await collect_all(db_session, CollectionFixture(), now=NOW, quota=BIG_QUOTA)
 
     assert report.status == RunStatus.DONE.value
     assert report.projects_total == DOMAINS
@@ -109,7 +131,8 @@ async def test_only_collects_the_named_domains(db_session: AsyncSession, tmp_pat
 
     report = await collect_all(
         db_session,
-        AhrefsFixture(),
+        CollectionFixture(),
+        now=NOW,
         quota=FixtureQuota(),
         only=["d1.example.com", "d3.example.com"],
     )
@@ -145,7 +168,8 @@ async def test_unknown_domain_in_the_list_is_an_error(
     with pytest.raises(ValueError, match="нет проектов"):
         await collect_all(
             db_session,
-            AhrefsFixture(),
+            CollectionFixture(),
+            now=NOW,
             quota=FixtureQuota(),
             only=["d1.example.com", "нет-такого.example.com"],
         )
@@ -155,7 +179,7 @@ async def test_units_ledger_has_a_row_per_request(db_session: AsyncSession, tmp_
     """B10: строка журнала на каждый запрос, сумма — по модели стоимости."""
     await _load(db_session, tmp_path, [f"d{index}.example.com" for index in range(DOMAINS)])
 
-    report = await collect_all(db_session, AhrefsFixture(), quota=BIG_QUOTA)
+    report = await collect_all(db_session, CollectionFixture(), now=NOW, quota=BIG_QUOTA)
 
     rows = (
         (await db_session.execute(select(UnitsLedger).where(UnitsLedger.kind == LedgerKind.SPENT)))
@@ -181,12 +205,20 @@ async def test_empty_history_is_skipped_run_continues(
     """B11: домен без истории пропускается с причиной, остальные собираются."""
     await _load(db_session, tmp_path, ["empty.example.com", "d1.example.com", "young.example.com"])
 
-    report = await collect_all(db_session, AhrefsFixture())
+    report = await collect_all(db_session, CollectionFixture(), now=NOW)
 
     assert report.status == RunStatus.DONE.value
     assert (report.projects_ok, report.projects_skipped) == (1, 2)
+    assert report.projects_failed == 0
     items = (await db_session.execute(select(RunItem))).scalars().all()
+    assert len(items) == 3
+    assert {item.raw_domain: item.outcome for item in items} == {
+        "d1.example.com": RunItemOutcome.OK,
+        "empty.example.com": RunItemOutcome.SKIPPED_NO_DATA,
+        "young.example.com": RunItemOutcome.SKIPPED_NO_DATA,
+    }
     skipped = [item for item in items if item.outcome is RunItemOutcome.SKIPPED_NO_DATA]
+    assert len(skipped) == 2
     assert all(item.reason for item in skipped)
     assert all(item.units_actual == 0 for item in skipped)
 
@@ -205,7 +237,7 @@ async def test_empty_memory_outlives_its_own_hits(db_session: AsyncSession, tmp_
 
     outcomes: list[RunItemOutcome] = []
     for _ in range(5):
-        await collect_all(db_session, AhrefsFixture())
+        await collect_all(db_session, CollectionFixture(), now=NOW)
         last = (
             (await db_session.execute(select(RunItem).order_by(RunItem.id.desc()).limit(1)))
             .scalars()
@@ -244,7 +276,7 @@ async def test_cases_stage_does_not_break_empty_memory(
     """
     await _load(db_session, tmp_path, ["empty.example.com"])
     for _ in range(2):
-        await collect_all(db_session, AhrefsFixture())
+        await collect_all(db_session, CollectionFixture(), now=NOW)
     project = (await db_session.execute(select(Project))).scalars().one()
     checked = await empty_since(db_session, project)
     assert checked is not None, "два пустых ответа подряд включают память"
@@ -262,7 +294,7 @@ async def test_cases_stage_does_not_break_empty_memory(
     await finish_run(db_session, run)
 
     assert await empty_since(db_session, project) == checked
-    await collect_all(db_session, AhrefsFixture())
+    await collect_all(db_session, CollectionFixture(), now=NOW)
     last = (
         (await db_session.execute(select(RunItem).order_by(RunItem.id.desc()).limit(1)))
         .scalars()
@@ -278,7 +310,7 @@ async def test_short_history_is_marked_not_dropped(
     """B9: короткая история собирается и помечается — решать будет Ф3."""
     await _load(db_session, tmp_path, ["short.example.com"])
 
-    await collect_all(db_session, AhrefsFixture())
+    await collect_all(db_session, CollectionFixture(), now=NOW)
 
     item = (await db_session.execute(select(RunItem))).scalars().one()
     assert item.outcome is RunItemOutcome.OK
@@ -294,8 +326,8 @@ async def test_second_run_asks_nothing(db_session: AsyncSession, tmp_path: Path)
     """
     await _load(db_session, tmp_path, ["d1.example.com"])
 
-    first = await collect_all(db_session, AhrefsFixture(), now=NOW)
-    second = await collect_all(db_session, AhrefsFixture(), now=NOW)
+    first = await collect_all(db_session, CollectionFixture(), now=NOW)
+    second = await collect_all(db_session, CollectionFixture(), now=NOW)
 
     assert (first.requests_made, first.requests_saved) == (1, 0)
     assert (second.requests_made, second.requests_saved) == (0, 1)
@@ -312,9 +344,9 @@ async def test_second_run_ledger_is_all_cached(db_session: AsyncSession, tmp_pat
     второй запуск».
     """
     await _load(db_session, tmp_path, [f"d{index}.example.com" for index in range(5)])
-    await collect_all(db_session, AhrefsFixture(), now=NOW)
+    await collect_all(db_session, CollectionFixture(), now=NOW)
 
-    second = await collect_all(db_session, AhrefsFixture(), now=NOW)
+    second = await collect_all(db_session, CollectionFixture(), now=NOW)
 
     rows = (
         (
@@ -345,9 +377,9 @@ async def test_refresh_rewrites_points_without_duplicating(
     бы непроверенным ровно с той поставки, где на нём стоит вся экономия.
     """
     await _load(db_session, tmp_path, ["d1.example.com"])
-    first = await collect_all(db_session, AhrefsFixture(), now=NOW)
+    first = await collect_all(db_session, CollectionFixture(), now=NOW)
 
-    forced = await collect_all(db_session, AhrefsFixture(), now=NOW, refresh=True)
+    forced = await collect_all(db_session, CollectionFixture(), now=NOW, refresh=True)
 
     assert forced.requests_made == 1
     total = (await db_session.execute(select(func.count()).select_from(MetricPoint))).scalar_one()
@@ -358,7 +390,7 @@ async def test_project_status_follows_collection(db_session: AsyncSession, tmp_p
     """B21: статус проекта двигает прогон — собран → `collected`, пуст → `skipped`."""
     await _load(db_session, tmp_path, ["d1.example.com", "empty.example.com"])
 
-    await collect_all(db_session, AhrefsFixture())
+    await collect_all(db_session, CollectionFixture(), now=NOW)
 
     projects = (await db_session.execute(select(Project))).scalars().all()
     by_domain = {project.domain: project.status for project in projects}
@@ -374,7 +406,7 @@ async def test_failed_provider_does_not_stop_the_run(
     from ahrefs_cases.collect.endpoints import EndpointSpec
     from ahrefs_cases.collect.provider import HistoryRequest, HistoryResult
 
-    class FlakyProvider(AhrefsFixture):
+    class FlakyProvider(CollectionFixture):
         async def fetch_history(self, spec: EndpointSpec, request: HistoryRequest) -> HistoryResult:
             if request.target == "d2.example.com":
                 message = "Ahrefs не ответил за 3 попыт(ок)"
@@ -383,7 +415,7 @@ async def test_failed_provider_does_not_stop_the_run(
 
     await _load(db_session, tmp_path, ["d1.example.com", "d2.example.com", "d3.example.com"])
 
-    report = await collect_all(db_session, FlakyProvider())
+    report = await collect_all(db_session, FlakyProvider(), now=NOW)
 
     assert report.status == RunStatus.PARTIAL.value
     assert (report.projects_ok, report.projects_failed) == (2, 1)
@@ -398,7 +430,8 @@ async def test_run_snapshot_records_how_it_was_collected(
     await collect_projects(
         db_session,
         list((await db_session.execute(select(Project))).scalars().all()),
-        AhrefsFixture(),
+        CollectionFixture(),
+        now=NOW,
     )
 
     run = (await db_session.execute(select(Run))).scalars().one()
@@ -427,7 +460,7 @@ async def test_hundred_domains_do_not_fit_customer_budget(
     await _load(db_session, tmp_path, [f"d{index}.example.com" for index in range(DOMAINS)])
 
     report = await collect_all(
-        db_session, AhrefsFixture(), now=NOW, quota=FixtureQuota(left=10_000)
+        db_session, CollectionFixture(), now=NOW, quota=FixtureQuota(left=10_000)
     )
 
     assert report.status == RunStatus.FAILED.value
@@ -453,7 +486,7 @@ async def test_scheme_auto_halves_the_estimate_and_says_so(
     await _load(db_session, tmp_path, [f"d{index}.example.com" for index in range(DOMAINS)])
 
     report = await collect_all(
-        db_session, AhrefsFixture(), now=NOW, quota=FixtureQuota(left=200_000)
+        db_session, CollectionFixture(), now=NOW, quota=FixtureQuota(left=200_000)
     )
 
     assert report.units_estimated == 10_000

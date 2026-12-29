@@ -36,6 +36,7 @@ htmlcov/
 docs/
 delivery/
 knowledge/
+config/*.local.json
 AGENT_*.md
 CODE_QUALITY_GATES.md
 OKF_KNOWLEDGE_BUNDLE.md

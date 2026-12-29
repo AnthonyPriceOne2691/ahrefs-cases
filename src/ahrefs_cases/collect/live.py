@@ -22,6 +22,7 @@ from ahrefs_cases.collect.endpoints import EndpointSpec
 from ahrefs_cases.collect.provider import HistoryPoint, HistoryRequest, HistoryResult
 from ahrefs_cases.collect.response_guard import (
     ensure_values_parsed,
+    monthly_points,
     require_rows,
     warn_if_not_monthly,
     warn_if_shallower_than_asked,
@@ -50,6 +51,7 @@ class AhrefsLive:
         parsed = sum(len(point.values) for point in points)
         ensure_values_parsed(rows, parsed, spec.name, tuple(spec.metrics))
         warn_if_not_monthly([point.at for point in points], spec.name, request.target)
+        points = monthly_points(points, spec.name)
         warn_if_shallower_than_asked(
             [point.at for point in points], request.date_from, spec.name, request.target
         )
