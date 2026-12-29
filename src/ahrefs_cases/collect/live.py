@@ -21,6 +21,7 @@ from ahrefs_cases.collect.ahrefs_transport import AhrefsTransport
 from ahrefs_cases.collect.endpoints import EndpointSpec
 from ahrefs_cases.collect.provider import HistoryPoint, HistoryRequest, HistoryResult
 from ahrefs_cases.collect.response_guard import (
+    AhrefsResponseError,
     ensure_values_parsed,
     monthly_points,
     require_rows,
@@ -30,6 +31,14 @@ from ahrefs_cases.collect.response_guard import (
 from ahrefs_cases.storage._enums import Metric, MetricSource
 
 logger = logging.getLogger(__name__)
+
+
+class PaidResponseError(AhrefsResponseError):
+    """Провайдер подтвердил списание, но историю разобрать не удалось."""
+
+    def __init__(self, message: str, charge: HistoryResult) -> None:
+        super().__init__(message)
+        self.charge = charge
 
 
 class AhrefsLive:
@@ -42,19 +51,21 @@ class AhrefsLive:
 
     async def fetch_history(self, spec: EndpointSpec, request: HistoryRequest) -> HistoryResult:
         response = await self._transport.get(spec.path, _params(spec, request))
-        rows = require_rows(response.payload, spec.list_key, spec.name)
-        points = tuple(_to_point(spec, row) for row in rows if _has_date(row))
-
-        # Строки пришли, а метрик не разобралось — значит имена полей другие.
-        # Без этой проверки серия молча состояла бы из пустых точек, и
-        # классификация назвала бы живой проект «нет данных».
-        parsed = sum(len(point.values) for point in points)
-        ensure_values_parsed(rows, parsed, spec.name, tuple(spec.metrics))
-        warn_if_not_monthly([point.at for point in points], spec.name, request.target)
-        points = monthly_points(points, spec.name)
-        warn_if_shallower_than_asked(
-            [point.at for point in points], request.date_from, spec.name, request.target
-        )
+        try:
+            points = _parse_history(response.payload, spec, request)
+        except (AhrefsResponseError, ValueError, TypeError, OverflowError) as exc:
+            if response.units_actual <= 0:
+                raise
+            charge = HistoryResult(
+                endpoint=spec.name,
+                target=request.target,
+                points=(),
+                units_estimated=response.units_estimated or spec.estimate_units(),
+                units_actual=response.units_actual,
+                source=self.source,
+                units_per_row=response.units_per_row,
+            )
+            raise PaidResponseError(str(exc), charge) from exc
         return HistoryResult(
             endpoint=spec.name,
             target=request.target,
@@ -64,6 +75,25 @@ class AhrefsLive:
             source=self.source,
             units_per_row=response.units_per_row,
         )
+
+
+def _parse_history(
+    payload: dict[str, Any], spec: EndpointSpec, request: HistoryRequest
+) -> tuple[HistoryPoint, ...]:
+    """Проверить форму и значения до передачи точек на запись."""
+    rows = require_rows(payload, spec.list_key, spec.name)
+    if len(rows) != len(payload[spec.list_key]):
+        message = f"{spec.name}: в истории обнаружены строки неверной формы"
+        raise AhrefsResponseError(message)
+    points = tuple(_to_point(spec, row) for row in rows if _has_date(row))
+    parsed = sum(len(point.values) for point in points)
+    ensure_values_parsed(rows, parsed, spec.name, tuple(spec.metrics))
+    warn_if_not_monthly([point.at for point in points], spec.name, request.target)
+    points = monthly_points(points, spec.name)
+    warn_if_shallower_than_asked(
+        [point.at for point in points], request.date_from, spec.name, request.target
+    )
+    return points
 
 
 def _params(spec: EndpointSpec, request: HistoryRequest) -> dict[str, str]:

@@ -18,7 +18,8 @@ from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases.collect.endpoints import ALL_SPECS
-from ahrefs_cases.storage._enums import LedgerKind, Metric
+from ahrefs_cases.collect.provider import HistoryResult
+from ahrefs_cases.storage._enums import LedgerKind, Metric, RunItemOutcome
 from ahrefs_cases.storage.models.project import Project
 from ahrefs_cases.storage.models.run import RunItem
 from ahrefs_cases.storage.models.units_ledger import UnitsLedger
@@ -26,6 +27,26 @@ from ahrefs_cases.storage.models.units_ledger import UnitsLedger
 _METRICS_BY_ENDPOINT = {spec.name: frozenset(spec.metrics.values()) for spec in ALL_SPECS}
 """Endpoint → метрики, которые он отдаёт. Берётся у спек, а не переписывается:
 второй экземпляр разошёлся бы с первым при добавлении endpoint'а."""
+
+
+async def record_failed_charge(session: AsyncSession, run_id: int, charge: HistoryResult) -> None:
+    """Учесть списание за неразобранный ответ. Число строк неизвестно.
+
+    Штатный пустой ответ хранит ноль строк. При ошибке разбора оставляем NULL,
+    чтобы расход сохранился без ложного подтверждения отсутствия метрики.
+    """
+    session.add(
+        UnitsLedger(
+            run_id=run_id,
+            kind=LedgerKind.SPENT,
+            endpoint=charge.endpoint,
+            target=charge.target,
+            units_estimated=charge.units_estimated,
+            units_actual=charge.units_actual,
+            units_per_row=charge.units_per_row,
+            rows=None,
+        )
+    )
 
 
 async def bought_metrics(session: AsyncSession, domain: str) -> frozenset[Metric] | None:
@@ -52,10 +73,22 @@ async def bought_metrics(session: AsyncSession, domain: str) -> frozenset[Metric
         RunItem.project_id == Project.id,
         Project.domain == UnitsLedger.target,
     )
+    # Старые записи без числа строк сохраняют прежний смысл, если в прогоне
+    # нет оплаченной ошибки этого домена. Разобранный пустой ответ имеет rows=0.
+    failed = exists().where(
+        RunItem.run_id == UnitsLedger.run_id,
+        RunItem.raw_domain == UnitsLedger.target,
+        RunItem.outcome == RunItemOutcome.FAILED,
+        RunItem.units_actual > 0,
+    )
     rows = (
         await session.execute(
             select(UnitsLedger.endpoint, (live | ~dead).label("counts"))
-            .where(UnitsLedger.target == domain, UnitsLedger.kind == LedgerKind.SPENT)
+            .where(
+                UnitsLedger.target == domain,
+                UnitsLedger.kind == LedgerKind.SPENT,
+                UnitsLedger.rows.is_not(None) | ~failed,
+            )
             .distinct()
         )
     ).all()

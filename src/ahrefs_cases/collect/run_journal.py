@@ -22,6 +22,7 @@ from ahrefs_cases import config
 from ahrefs_cases.collect.bought import remember, tail_reached
 from ahrefs_cases.collect.budget import key_fingerprint, record_spend
 from ahrefs_cases.collect.fetch import TaskOutcome
+from ahrefs_cases.collect.purchases import record_failed_charge
 from ahrefs_cases.collect.series import store_history
 from ahrefs_cases.storage._enums import ProjectStatus, RunItemOutcome, RunStatus, UserGroup
 from ahrefs_cases.storage.locks import hold_start
@@ -379,7 +380,8 @@ _PROJECT_STATUS_BY_OUTCOME = {
 
 _TAIL_BOUGHT_BY = frozenset({RunItemOutcome.OK, RunItemOutcome.SKIPPED_NO_DATA})
 """Исходы, после которых хвост после конца работ куплен: запрос ушёл и оплачен, сколько
-бы строк ни вернул Ahrefs. `failed` памяти не пишет — запрос не оплачен (L87)."""
+бы строк ни вернул Ahrefs. При `failed` даже подтверждённое списание не доказывает
+получение данных о хвосте."""
 
 
 async def store_outcome(session: AsyncSession, run: Run, item: TaskOutcome) -> int:
@@ -395,6 +397,9 @@ async def store_outcome(session: AsyncSession, run: Run, item: TaskOutcome) -> i
             session, item.task.project_id, item.result, country=item.task.request.country
         )
         await record_spend(session, run.id, item.result)
+    elif item.failed_charge is not None:
+        await record_failed_charge(session, run.id, item.failed_charge)
+    charge = item.result or item.failed_charge
     await add_item(
         session,
         run,
@@ -402,7 +407,7 @@ async def store_outcome(session: AsyncSession, run: Run, item: TaskOutcome) -> i
         raw_domain=item.task.domain,
         outcome=item.outcome,
         reason=item.reason,
-        units_actual=item.result.units_actual if item.result else 0,
+        units_actual=charge.units_actual if charge else 0,
     )
     await _apply_project_status(session, item)
     until = tail_reached(item.task.request)
