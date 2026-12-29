@@ -50,10 +50,11 @@ async def isolated_run_session(db_session: AsyncSession) -> AsyncIterator[AsyncS
     connection = await db_session.connection()
 
     async def counts() -> dict[str, int]:
-        return {
-            table.name: (await connection.execute(select(func.count()).select_from(table))).scalar_one()
-            for table in Base.metadata.sorted_tables
-        }
+        result: dict[str, int] = {}
+        for table in Base.metadata.sorted_tables:
+            statement = select(func.count()).select_from(table)
+            result[table.name] = (await connection.execute(statement)).scalar_one()
+        return result
 
     before = await counts()
     scenario = await connection.begin_nested()
@@ -151,6 +152,7 @@ async def test_failure_outside_tasks_closes_the_run(
     Молча проглотить — соврать вызывающему успехом; не закрыть прогон —
     оставить строку в `running` навсегда вместе с её резервом units.
     """
+
     async def boom(*_args: object, **_kwargs: object) -> int:
         message = "диск кончился"
         raise RuntimeError(message)
