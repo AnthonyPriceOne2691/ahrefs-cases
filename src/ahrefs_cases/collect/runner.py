@@ -238,8 +238,6 @@ async def _execute_run(
     await session.commit()
 
     points = await execute_tasks(session, engine, run, plan.tasks)
-    await finish_run(session, run)
-    await session.commit()
 
     # После сбора — второй перенос: кампания, чьи месяцы купила соседняя, свои
     # ряды получает только теперь. Без него экономия превращалась бы в дыру:
@@ -251,6 +249,9 @@ async def _execute_run(
         windows=options.windows or PointWindows(),
         today=today,
     )
+    # Купленные точки уже сохранены в execute_tasks. Перенос и итог видны
+    # одновременно. При обрыве до коммита прогон остаётся доступен реаперу.
+    await finish_run(session, run)
     await session.commit()
 
     return RunReport(
@@ -427,11 +428,14 @@ async def _fail_run(session: AsyncSession, run: Run, exc: Exception) -> None:
     записи, и попытка сохранить статус упала бы второй ошибкой, затерев первую.
     Уже собранное при этом не теряется — оно зафиксировано чекпойнтами.
     """
+    run_id = run.id
     try:
         await session.rollback()
+        # Откат сбрасывает загруженные атрибуты даже при expire_on_commit=False.
+        await session.refresh(run)
         await finish_run(session, run, error=failure_reason(exc))
         await session.commit()
     except SQLAlchemyError:
         # База недоступна совсем: статус сохранить нечем. Прогон останется в
         # `running` и его подметёт реапер — ради этого случая он и написан.
-        logger.exception("collect_run_status_not_saved", extra={"run_id": run.id})
+        logger.exception("collect_run_status_not_saved", extra={"run_id": run_id})
