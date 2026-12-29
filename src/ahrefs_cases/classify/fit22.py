@@ -417,13 +417,18 @@ def _read_active(path: Path) -> Thresholds:
         cause = exc.__cause__
         location = cause.errors()[0]["loc"] if isinstance(cause, ValidationError) else ()
         raise FitCsvError(_yaml_line(root, location), "INVALID_RULESET") from None
+    _check_active_groups(rules, root)
+    return rules
+
+
+def _check_active_groups(rules: Thresholds, root: Node | None) -> None:
+    """Проверить наличие групп и конечность порогов с привязкой к строкам YAML."""
     for name in ("good", "medium"):
         if name not in rules.groups:
             raise FitCsvError(_yaml_line(root, ("groups",)), "MISSING_GROUP")
         if not math.isfinite(rules.groups[name].org_traffic.growth_pct_min):
             location = ("groups", name, "org_traffic", "growth_pct_min")
             raise FitCsvError(_yaml_line(root, location), "INVALID_RULESET")
-    return rules
 
 
 def _report(rows: tuple[FitRow, ...], rules: Thresholds) -> str:

@@ -39,6 +39,11 @@ def case_mismatch(case: Case, now: Verdict | None) -> str | None:
         return "group"
     if case.verdict_id != now.id:
         return "verdict"
+    return _numbers_mismatch(case, now)
+
+
+def _numbers_mismatch(case: Case, now: Verdict) -> str | None:
+    """Сверить напечатанные значения и рост с текущими точками вердикта."""
     printed = _printed(case.highlights)
     if not printed:
         return None
