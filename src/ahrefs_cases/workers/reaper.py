@@ -96,11 +96,10 @@ def judge(state: JobState) -> tuple[Liveness, str]:
     """Жива ли задача прогона, и если нет — почему, словами для строки прогона."""
     if not state.found:
         return Liveness.DEAD, "задачи прогона нет в очереди — она потеряна"
-    if state.status in _WAITING:
+    running = state.status == JobStatus.STARTED
+    if state.status in _WAITING or (running and state.worker_alive):
         return Liveness.ALIVE, ""
-    if state.status == JobStatus.STARTED:
-        if state.worker_alive:
-            return Liveness.ALIVE, ""
+    if running:
         return (
             Liveness.DEAD,
             "воркер, взявший задачу, исчез — перезапуск контейнера или выкатка посреди прогона",

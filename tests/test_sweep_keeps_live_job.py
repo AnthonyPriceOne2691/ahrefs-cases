@@ -33,7 +33,9 @@ async def _old_run(session: AsyncSession, status: RunStatus, key: str = "") -> R
 
 
 async def _sweep(
-    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, lookup: Mock
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    lookup: Mock,
 ) -> list[int]:
     connection = await session.connection()
     factory = async_sessionmaker(
@@ -99,6 +101,19 @@ async def test_sweep_closes_missing_job_with_queue_reason(
     assert run.status is RunStatus.FAILED
     assert run.finished_at is not None
     assert "задачи прогона нет в очереди" in run.error
+
+
+async def test_sweep_closes_job_when_worker_disappears(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = await _old_run(db_session, RunStatus.RUNNING, "job-182")
+    state = reaper.JobState(True, JobStatus.STARTED.value, worker_alive=False)
+    closed = await _sweep(db_session, monkeypatch, Mock(return_value=state))
+    await db_session.refresh(run)
+    assert closed == [run.id]
+    assert run.status is RunStatus.FAILED
+    assert run.finished_at is not None
+    assert "воркер, взявший задачу, исчез" in run.error
 
 
 @pytest.mark.parametrize("status", [RunStatus.QUEUED, RunStatus.RUNNING])
