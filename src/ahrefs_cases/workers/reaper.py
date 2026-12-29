@@ -51,6 +51,7 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases import config
+from ahrefs_cases.collect.budget import run_spend
 from ahrefs_cases.collect.run_reaper import reap_stale_runs
 from ahrefs_cases.logs import setup_logging
 from ahrefs_cases.storage import RunStatus
@@ -175,7 +176,12 @@ async def close_orphans(
                 Run.status == status,
                 Run.params_snapshot["job"].astext == str(key),
             )
-            .values(status=RunStatus.FAILED, finished_at=now, error=f"{why}. {TAIL}")
+            .values(
+                status=RunStatus.FAILED,
+                finished_at=now,
+                error=f"{why}. {TAIL}",
+                units_actual=await run_spend(session, run_id),
+            )
         )
         if (cast("CursorResult[Any]", result).rowcount or 0) > 0:
             closed.append(run_id)

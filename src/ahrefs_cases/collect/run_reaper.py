@@ -33,6 +33,7 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases import config
+from ahrefs_cases.collect.budget import run_spend
 from ahrefs_cases.storage._enums import RunStatus
 from ahrefs_cases.storage.models.run import Run
 
@@ -98,7 +99,12 @@ async def reap_stale_runs(
                 # Ключ мог появиться после выборки без смены статуса.
                 _WITHOUT_JOB,
             )
-            .values(status=RunStatus.FAILED, finished_at=moment, error=reason)
+            .values(
+                status=RunStatus.FAILED,
+                finished_at=moment,
+                error=reason,
+                units_actual=await run_spend(session, run_id),
+            )
         )
         # `rowcount` живёт на `CursorResult`, а `session.execute` типизирован
         # как `Result`: приведение вместо `type: ignore` — так видно, что
