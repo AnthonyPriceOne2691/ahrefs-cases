@@ -139,12 +139,27 @@ def test_missing_pack_is_an_answer(client: TestClient, out_dir: Path) -> None:
     assert "собер" in body["note"].lower()
 
 
-def test_pack_reports_the_newest_archive(client: TestClient, out_dir: Path) -> None:
+def _write_pack(path: Path, pdfs: dict[str, bytes]) -> bytes:
+    rows = ["домен;группа;файл"]
+    with ZipFile(path, "w") as bundle:
+        for name, content in pdfs.items():
+            bundle.writestr(name, content)
+            domain = name.split(" — ", 1)[0]
+            rows.append(f"{domain};good;{name}")
+        manifest = ("\r\n".join(rows) + "\r\n").encode("utf-8-sig")
+        bundle.writestr("кейсы.csv", manifest)
+    return manifest
+
+
+def test_pack_reports_the_newest_archive(
+    client: TestClient, out_dir: Path, pack_pdfs: dict[str, bytes]
+) -> None:
     """E9: имя, размер и время сборки — свежего архива, а не первого попавшегося."""
-    old = out_dir / "кейсы-2026-09-01.zip"
-    old.write_bytes("PK\x03\x04старая".encode())
+    old = out_dir / "кейсы-2026-09-21.zip"
+    first = next(iter(pack_pdfs))
+    _write_pack(old, {first: pack_pdfs[first]})
     fresh = out_dir / "кейсы-2026-09-11.zip"
-    fresh.write_bytes("PK\x03\x04свежая пачка".encode())
+    _write_pack(fresh, pack_pdfs)
     # Время файла, а не имя: сборка одного дня переписывает архив того же имени,
     # и «свежий по алфавиту» разошёлся бы с «собранным последним».
     older, newer = 1_757_000_000, 1_757_600_000
@@ -154,11 +169,29 @@ def test_pack_reports_the_newest_archive(client: TestClient, out_dir: Path) -> N
     body = client.get("/api/cases/pack", headers=_token(client)).json()
 
     assert body["exists"] is True
+    assert body["outdated"] is None
     assert body["filename"] == "кейсы-2026-09-11.zip"
     assert body["size_bytes"] == fresh.stat().st_size
     assert body["built_at"] == datetime.fromtimestamp(newer, tz=UTC).isoformat().replace(
         "+00:00", "Z"
     )
+
+
+def test_broken_pack_requires_rebuild(client: TestClient, out_dir: Path) -> None:
+    """Сигнатуры ZIP недостаточно для готовности и скачивания пачки."""
+    (out_dir / "кейсы-2026-09-11.zip").write_bytes(b"PK\x03\x04broken")
+    headers = _token(client)
+    state = client.get("/api/cases/pack", headers=headers)
+    download = client.get("/api/cases/pack/download", headers=headers)
+
+    assert state.status_code == 200
+    body = state.json()
+    assert body["exists"] is False
+    assert body["outdated"] is None
+    assert "архив не читается" in body["note"]
+    assert "соберите пачку кейсов заново" in body["note"]
+    assert download.status_code == 409
+    assert download.json()["detail"] == body["note"]
 
 
 def test_pack_download_without_archive_is_404(client: TestClient, out_dir: Path) -> None:
@@ -240,10 +273,8 @@ def test_pack_download_returns_the_file(
 ) -> None:
     """E12: отдаётся тот самый ZIP и под тем же именем, что лежит на диске."""
     archive = out_dir / "кейсы-2026-09-11.zip"
-    expected = pack_pdfs
-    with ZipFile(archive, "w") as pack:
-        for name in expected:
-            pack.write(out_dir / name, arcname=name)
+    manifest = _write_pack(archive, pack_pdfs)
+    expected = {**pack_pdfs, "кейсы.csv": manifest}
 
     response = client.get("/api/cases/pack/download", headers=_token(client))
 

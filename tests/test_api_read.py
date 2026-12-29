@@ -487,15 +487,32 @@ def test_selection_does_not_pose_as_the_pack(
     out.mkdir()
     monkeypatch.setattr(config.export, "output_dir", out)
     pack = out / "кейсы-2026-09-11.zip"
-    pack.write_bytes("PK\x03\x04полная пачка".encode())
+    with ZipFile(pack, "w") as bundle:
+        bundle.write(tmp_path / _PDF_NAME, arcname=_PDF_NAME)
+        manifest = f"домен;группа;файл\r\n{DOMAINS[0]};good;{_PDF_NAME}\r\n"
+        bundle.writestr("кейсы.csv", manifest.encode("utf-8-sig"))
+    original = pack.read_bytes()
     headers = _token(client)
 
     selection = client.get(f"/api/cases/selection/download?ids={seeded['case']}", headers=headers)
     assert selection.status_code == 200
     assert "выборка-кейсов.zip" in unquote(selection.headers["content-disposition"])
 
-    assert client.get("/api/cases/pack", headers=headers).json()["filename"] == pack.name
-    assert client.get("/api/cases/pack/download", headers=headers).content == pack.read_bytes()
+    with ZipFile(BytesIO(selection.content)) as selected:
+        assert selected.namelist() == [_PDF_NAME]
+        assert selected.read(_PDF_NAME) == _PDF_CONTENT
+    state = client.get("/api/cases/pack", headers=headers)
+    assert state.status_code == 200
+    assert state.json()["exists"] is True
+    assert state.json()["outdated"] is None
+    assert state.json()["filename"] == pack.name
+    downloaded = client.get("/api/cases/pack/download", headers=headers)
+    assert downloaded.status_code == 200
+    assert downloaded.content == pack.read_bytes() == original
+    with ZipFile(BytesIO(downloaded.content)) as full:
+        assert full.namelist() == [_PDF_NAME, "кейсы.csv"]
+        assert full.read(_PDF_NAME) == _PDF_CONTENT
+        assert full.read("кейсы.csv").decode("utf-8-sig") == manifest
     assert [path.name for path in out.rglob("*.zip")] == [pack.name]
 
 
