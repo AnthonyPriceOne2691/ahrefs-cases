@@ -29,17 +29,25 @@ _METRICS_BY_ENDPOINT = {spec.name: frozenset(spec.metrics.values()) for spec in 
 второй экземпляр разошёлся бы с первым при добавлении endpoint'а."""
 
 
+_FAILED_PREFIX = "failed:"
+"""Старый читатель узнаёт покупку по точному имени endpoint.
+
+Префикс сохраняет имя для диагностики и исключает совпадение со спецификацией
+при откате. Расход обе версии считают по виду записи и фактической сумме.
+"""
+
+
 async def record_failed_charge(session: AsyncSession, run_id: int, charge: HistoryResult) -> None:
     """Учесть списание за неразобранный ответ. Число строк неизвестно.
 
-    Штатный пустой ответ хранит ноль строк. При ошибке разбора оставляем NULL,
-    чтобы расход сохранился без ложного подтверждения отсутствия метрики.
+    Штатный пустой ответ хранит обычное имя endpoint и ноль строк.
+    Ошибка разбора сохраняет помеченное имя и NULL в числе строк.
     """
     session.add(
         UnitsLedger(
             run_id=run_id,
             kind=LedgerKind.SPENT,
-            endpoint=charge.endpoint,
+            endpoint=f"{_FAILED_PREFIX}{charge.endpoint}",
             target=charge.target,
             units_estimated=charge.units_estimated,
             units_actual=charge.units_actual,
@@ -87,6 +95,7 @@ async def bought_metrics(session: AsyncSession, domain: str) -> frozenset[Metric
             .where(
                 UnitsLedger.target == domain,
                 UnitsLedger.kind == LedgerKind.SPENT,
+                ~UnitsLedger.endpoint.startswith(_FAILED_PREFIX),
                 UnitsLedger.rows.is_not(None) | ~failed,
             )
             .distinct()

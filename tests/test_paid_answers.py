@@ -6,24 +6,32 @@ from datetime import date
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tests.test_collect_resilience import COLUMNS, CountingFixture, isolated_run_session
 
 from ahrefs_cases import config
 from ahrefs_cases.collect import bought, cache, execute
 from ahrefs_cases.collect.ahrefs_transport import AhrefsTransport
-from ahrefs_cases.collect.budget import reserved_units, run_spend, spend_summary
-from ahrefs_cases.collect.endpoints import METRICS_HISTORY
+from ahrefs_cases.collect.budget import record_spend, reserved_units, run_spend, spend_summary
+from ahrefs_cases.collect.endpoints import ALL_SPECS, METRICS_HISTORY
 from ahrefs_cases.collect.fetch import TaskOutcome
 from ahrefs_cases.collect.live import AhrefsLive
-from ahrefs_cases.collect.purchases import bought_metrics
+from ahrefs_cases.collect.provider import HistoryResult
+from ahrefs_cases.collect.purchases import bought_metrics, record_failed_charge
 from ahrefs_cases.collect.quota import FixtureQuota
 from ahrefs_cases.collect.run_journal import fates, open_run, system_user
 from ahrefs_cases.collect.runner import collect_all, collect_projects
 from ahrefs_cases.intake.accept import accept
 from ahrefs_cases.intake.csv_source import parse_csv_text
-from ahrefs_cases.storage._enums import LedgerKind, Metric, ProjectStatus, RunItemOutcome, RunStatus
+from ahrefs_cases.storage._enums import (
+    LedgerKind,
+    Metric,
+    MetricSource,
+    ProjectStatus,
+    RunItemOutcome,
+    RunStatus,
+)
 from ahrefs_cases.storage.models.metric_point import MetricPoint
 from ahrefs_cases.storage.models.project import Project
 from ahrefs_cases.storage.models.run import Run, RunItem
@@ -185,7 +193,8 @@ async def test_paid_invalid_response_is_spent_but_not_bought(
             spent = select(UnitsLedger).where(UnitsLedger.kind == LedgerKind.SPENT)
             entry = (await session.scalars(spent)).one()
             assert entry.run_id == run.id
-            assert entry.endpoint == METRICS_HISTORY.name
+            assert entry.endpoint == f"failed:{METRICS_HISTORY.name}"
+            assert entry.endpoint.removeprefix("failed:") == METRICS_HISTORY.name
             assert entry.target == project.domain
             assert (entry.units_actual, entry.units_estimated, entry.units_per_row) == (50, 63, 11)
             assert entry.rows is None
@@ -238,3 +247,171 @@ async def test_transport_failure_has_no_confirmed_spend(
         spent = select(UnitsLedger.id).where(UnitsLedger.kind == LedgerKind.SPENT)
         assert await session.scalar(spent) is None
         assert await bought_metrics(session, project.domain) is None
+
+
+async def _legacy_metrics(session: AsyncSession, domain: str) -> frozenset[Metric] | None:
+    """Чтение collect/purchases.py из f1c39568e9be без фильтров новой версии."""
+    metrics_by_endpoint = {spec.name: frozenset(spec.metrics.values()) for spec in ALL_SPECS}
+    dead = exists().where(
+        RunItem.run_id == UnitsLedger.run_id,
+        RunItem.project_id.is_(None),
+        RunItem.raw_domain == UnitsLedger.target,
+    )
+    live = exists().where(
+        RunItem.run_id == UnitsLedger.run_id,
+        RunItem.project_id == Project.id,
+        Project.domain == UnitsLedger.target,
+    )
+    rows = (
+        await session.execute(
+            select(UnitsLedger.endpoint, (live | ~dead).label("counts"))
+            .where(UnitsLedger.target == domain, UnitsLedger.kind == LedgerKind.SPENT)
+            .distinct()
+        )
+    ).all()
+    if not any(name for name, _ in rows):
+        return None
+    return frozenset(
+        metric
+        for name, counts in rows
+        if name and counts
+        for metric in metrics_by_endpoint.get(name, frozenset())
+    )
+
+
+async def _legacy_spend(session: AsyncSession, run_id: int) -> int:
+    """Сумма по прогону из collect/budget.py версии f1c39568e9be."""
+    stmt = select(func.coalesce(func.sum(UnitsLedger.units_actual), 0)).where(
+        UnitsLedger.kind == LedgerKind.SPENT,
+        UnitsLedger.run_id == run_id,
+    )
+    return int((await session.execute(stmt)).scalar_one())
+
+
+def _charge(domain: str) -> HistoryResult:
+    return HistoryResult(
+        endpoint=METRICS_HISTORY.name,
+        target=domain,
+        points=(),
+        units_estimated=63,
+        units_actual=50,
+        units_per_row=11,
+        source=MetricSource.FIXTURE,
+    )
+
+
+async def test_paid_error_survives_rollback_and_return(db_session: AsyncSession) -> None:
+    """№2578. Новая версия пишет, прежняя читает, новая читает те же строки."""
+    async with isolated_run_session(db_session) as session:
+        project = await _paid_project(session)
+        user = await system_user(session)
+        run = await open_run(session, user.id, 1)
+        domain = project.domain
+        run_id = run.id
+        await record_failed_charge(session, run_id, _charge(domain))
+        session.add(
+            RunItem(
+                run_id=run_id,
+                project_id=project.id,
+                raw_domain=domain,
+                outcome=RunItemOutcome.FAILED,
+                reason="ошибка разбора оплаченного ответа",
+                units_actual=50,
+            )
+        )
+        await session.commit()
+        session.expire_all()
+        assert await run_spend(session, run_id) == 50
+        assert await bought_metrics(session, domain) is None
+
+        assert await _legacy_spend(session, run_id) == 50
+        assert await _legacy_metrics(session, domain) == frozenset()
+        session.expire_all()
+        assert await bought_metrics(session, domain) is None
+        assert await run_spend(session, run_id) == 50
+        entry = (await session.scalars(select(UnitsLedger))).one()
+        assert entry.target == domain
+        assert entry.endpoint == f"failed:{METRICS_HISTORY.name}"
+        assert entry.rows is None
+        assert (entry.units_actual, entry.units_estimated, entry.units_per_row) == (50, 63, 11)
+
+        # Штатный пустой ответ подтверждает покупку даже рядом с оплаченной ошибкой.
+        await record_spend(session, run_id, _charge(domain))
+        await session.commit()
+        session.expire_all()
+        expected = frozenset({Metric.ORG_TRAFFIC})
+        assert await _legacy_metrics(session, domain) == expected
+        assert await _legacy_spend(session, run_id) == 100
+        assert await bought_metrics(session, domain) == expected
+        assert await run_spend(session, run_id) == 100
+        entries = list(await session.scalars(select(UnitsLedger).order_by(UnitsLedger.id)))
+        assert len(entries) == 2
+        assert entries[0].rows is None
+        assert entries[1].rows == 0
+        assert entries[1].endpoint == METRICS_HISTORY.name
+
+
+async def test_failed_charge_is_identifiable_without_run_item(db_session: AsyncSession) -> None:
+    user = await system_user(db_session)
+    run = await open_run(db_session, user.id, 1)
+    domain = "unparsed.example.com"
+    await record_failed_charge(db_session, run.id, _charge(domain))
+    await db_session.flush()
+    assert await _legacy_spend(db_session, run.id) == 50
+    assert await _legacy_metrics(db_session, domain) == frozenset()
+    assert await bought_metrics(db_session, domain) is None
+    assert await run_spend(db_session, run.id) == 50
+
+
+@pytest.mark.parametrize("rows", [None, 0, 3])
+async def test_legacy_purchase_remains_readable(db_session: AsyncSession, rows: int | None) -> None:
+    user = await system_user(db_session)
+    run = await open_run(db_session, user.id, 1)
+    domain = "legacy.example.com"
+    entry = UnitsLedger(
+        run_id=run.id,
+        kind=LedgerKind.SPENT,
+        endpoint=METRICS_HISTORY.name,
+        target=domain,
+        units_actual=50,
+        rows=rows,
+    )
+    db_session.add(entry)
+    await db_session.flush()
+    assert await _legacy_metrics(db_session, domain) == {Metric.ORG_TRAFFIC}
+    assert await bought_metrics(db_session, domain) == {Metric.ORG_TRAFFIC}
+    assert await _legacy_spend(db_session, run.id) == 50
+    assert await run_spend(db_session, run.id) == 50
+    await db_session.refresh(entry)
+    assert entry.endpoint == METRICS_HISTORY.name
+    assert entry.rows == rows
+
+
+async def test_previous_unmarked_paid_error_stays_excluded(db_session: AsyncSession) -> None:
+    project = await _paid_project(db_session)
+    user = await system_user(db_session)
+    run = await open_run(db_session, user.id, 1)
+    db_session.add_all(
+        [
+            UnitsLedger(
+                run_id=run.id,
+                kind=LedgerKind.SPENT,
+                endpoint=METRICS_HISTORY.name,
+                target=project.domain,
+                units_actual=50,
+                rows=None,
+            ),
+            RunItem(
+                run_id=run.id,
+                project_id=project.id,
+                raw_domain=project.domain,
+                outcome=RunItemOutcome.FAILED,
+                reason="ошибка разбора до введения префикса",
+                units_actual=50,
+            ),
+        ]
+    )
+    await db_session.flush()
+    assert await run_spend(db_session, run.id) == 50
+    assert await bought_metrics(db_session, project.domain) is None
+
