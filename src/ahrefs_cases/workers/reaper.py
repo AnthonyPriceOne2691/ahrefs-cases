@@ -109,7 +109,9 @@ def judge(state: JobState) -> tuple[Liveness, str]:
         return Liveness.DEAD, (
             f"задача упала: {state.error}" if state.error else "задача упала без записанной причины"
         )
-    return Liveness.DEAD, f"задача кончилась ({state.status}), а прогон так и не закрыт"
+    if state.status in {JobStatus.FINISHED, JobStatus.CANCELED, JobStatus.STOPPED}:
+        return Liveness.DEAD, f"задача кончилась ({state.status}), а прогон так и не закрыт"
+    return Liveness.UNKNOWN, ""
 
 
 def status_text(status: JobStatus | None) -> str:
@@ -177,7 +179,7 @@ def _asker(connection: Redis) -> Callable[[str], tuple[Liveness, str]]:
 
 
 async def sweep(connection: Redis) -> list[int]:
-    """Один проход: сначала по возрасту, потом по живости задачи."""
+    """Без ключа проверяем возраст, с ключом решение принимает очередь."""
     now = datetime.now(UTC)
     async with get_sessionmaker()() as session:
         stale = await reap_stale_runs(session, now=now)

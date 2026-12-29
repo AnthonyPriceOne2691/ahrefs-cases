@@ -9,9 +9,9 @@
 а один прогон keyword-базы финализировали руками через SQL. Перенесены приёмы,
 не код:
 
-1. **Мёртвого от медленного отличаем по возрасту, без heartbeat.** Живой прогон
-   физически не идёт дольше своего таймаута, значит признак смерти — возраст.
-   Поля `last_heartbeat` и миграции под него не нужно.
+1. **Возраст применяем только к прогонам без ключа задачи.** Для прогонов
+   с ключом состояние определяет очередь. Долгое ожидание само по себе
+   не означает потерю задачи.
 2. **Анкер — `coalesce(started_at, created_at)`.** Строка, которую успели
    перевести в `running`, но не проставить время старта, иначе не подпадает ни
    под одно условие и висит вечно — ровно то, от чего пишется реапер.
@@ -37,6 +37,9 @@ from ahrefs_cases.storage._enums import RunStatus
 from ahrefs_cases.storage.models.run import Run
 
 logger = logging.getLogger(__name__)
+
+# Отсутствующий, null и пустой ключ соответствуют прогону без задачи RQ.
+_WITHOUT_JOB = func.coalesce(Run.params_snapshot["job"].astext, "") == ""
 
 REAP_BATCH_LIMIT = 50
 """Сколько строк добивать за проход. Не ручка: активных прогонов единицы,
@@ -92,6 +95,8 @@ async def reap_stale_runs(
                 # успевший финишировать между выборкой и апдейтом, свой
                 # результат сохраняет.
                 Run.status == status,
+                # Ключ мог появиться после выборки без смены статуса.
+                _WITHOUT_JOB,
             )
             .values(status=RunStatus.FAILED, finished_at=moment, error=reason)
         )
@@ -121,10 +126,11 @@ async def _stale_runs(
     stmt = (
         select(Run.id, Run.status)
         .where(
+            _WITHOUT_JOB,
             or_(
                 (Run.status == RunStatus.RUNNING) & (anchor < running_before),
                 (Run.status == RunStatus.QUEUED) & (Run.created_at < queued_before),
-            )
+            ),
         )
         .order_by(Run.id)
         .limit(limit)
