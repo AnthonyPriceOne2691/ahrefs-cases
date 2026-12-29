@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import date
 from io import BytesIO
 from pathlib import Path
@@ -13,11 +14,12 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from PIL import Image
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.owned_rows import active_versions, delete_owned, drop_ruleset, own_active_ruleset
 
 from ahrefs_cases import config
 from ahrefs_cases.api import security
+from ahrefs_cases.api.deps import get_session, rights_of_user
 from ahrefs_cases.api.main import app
 from ahrefs_cases.cases.store import store_artifact
 from ahrefs_cases.storage import Group, MetricSource, RunItemOutcome, RunStatus, UserGroup
@@ -165,20 +167,103 @@ async def test_group_change_in_open_tab(
     await _unchanged(db_session, project)
 
 
-async def test_last_manager_keeps_access(client: AsyncClient, db_session: AsyncSession) -> None:
-    """Для сценария нужна временная база без других учётных записей."""
-    assert await db_session.scalar(select(db.User.id).limit(1)) is None
-    manager = await _person(db_session, UserGroup.ENGINEER)
-    headers = await _login(client, manager)
+async def _active_managers(session: AsyncSession) -> dict[int, db.User]:
+    stmt = select(db.User).where(db.User.is_active.is_(True), db.User.deleted_at.is_(None))
+    users = await session.scalars(stmt.execution_options(populate_existing=True))
+    return {user.id: user for user in users if "manage_users" in rights_of_user(user)}
+
+
+@asynccontextmanager
+async def _isolated_managers(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[AsyncSession]:
+    """Коммиты запросов завершают только точки сохранения внутри общей транзакции."""
+    snapshot = select(
+        db.User.id,
+        db.User.email,
+        db.User.full_name,
+        db.User.group,
+        db.User.is_active,
+        db.User.deleted_at,
+        db.User.permissions,
+    ).order_by(db.User.id)
+    async with storage_session.get_engine().connect() as connection:
+        transaction = await connection.begin()
+        before = (await connection.execute(snapshot)).all()
+        factory = async_sessionmaker(
+            connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
+        )
+
+        async def request_session() -> AsyncIterator[AsyncSession]:
+            async with factory.begin() as session:
+                yield session
+
+        try:
+            with monkeypatch.context() as patch:
+                patch.setitem(app.dependency_overrides, get_session, request_session)
+                async with factory() as session:
+                    session.info["people_emails"] = []
+                    for user in (await _active_managers(session)).values():
+                        user.is_active = False
+                    await session.commit()
+                    assert await _active_managers(session) == {}
+                    yield session
+        finally:
+            assert transaction.is_active, "запрос завершил внешнюю транзакцию"
+            await transaction.rollback()
+            assert (await connection.execute(snapshot)).all() == before
+
+
+async def _assert_last_manager(
+    client: AsyncClient, session: AsyncSession, manager: db.User, headers: dict[str, str]
+) -> None:
+    assert set(await _active_managers(session)) == {manager.id}
     assert (await client.get("/api/users/rights", headers=headers)).status_code == 200
-    assert (await db_session.scalars(select(db.User.id))).all() == [manager.id]
     response = await client.delete(f"/api/users/{manager.id}", headers=headers)
     assert response.status_code == 409
-    await db_session.refresh(manager)
+    assert "свою учётную запись" in response.json()["detail"]
+    await session.refresh(manager)
     assert manager.is_active is True
     assert manager.deleted_at is None
     assert manager.group == UserGroup.ENGINEER
+    assert set(await _active_managers(session)) == {manager.id}
     assert (await client.get("/api/users/rights", headers=headers)).status_code == 200
+
+
+async def test_last_manager_keeps_access(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Единственный управляющий сохраняет доступ после отказа в самоудалении."""
+    async with _isolated_managers(monkeypatch) as session:
+        manager = await _person(session, UserGroup.ENGINEER)
+        headers = await _login(client, manager)
+        await _assert_last_manager(client, session, manager, headers)
+
+
+async def test_last_manager_after_other_users(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Пользователи прежнего сценария остаются в базе со своими правами."""
+    outsider = await _person(db_session, UserGroup.ADMIN)
+    delegated = await _person(db_session, manage_users=True)
+    reader = await _person(db_session)
+    previous = set(await _active_managers(db_session))
+    assert {outsider.id, delegated.id} <= previous
+    assert reader.id not in previous
+
+    async with _isolated_managers(monkeypatch) as session:
+        first = await _person(session, UserGroup.ENGINEER)
+        second = await _person(session, UserGroup.ENGINEER)
+        assert set(await _active_managers(session)) == {first.id, second.id}
+        headers = await _login(client, second)
+        removed = await client.delete(f"/api/users/{first.id}", headers=headers)
+        assert removed.status_code == 204
+        assert await session.scalar(select(db.User.id).where(db.User.id == first.id)) is None
+        await _assert_last_manager(client, session, second, headers)
+
+    assert set(await _active_managers(db_session)) == previous
+    await db_session.refresh(reader)
+    assert reader.is_active is True
+    assert reader.group == UserGroup.USER
+    assert reader.permissions == {}
 
 
 async def test_project_number_respects_read_permission(
