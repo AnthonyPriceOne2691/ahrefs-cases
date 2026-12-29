@@ -414,4 +414,3 @@ async def test_previous_unmarked_paid_error_stays_excluded(db_session: AsyncSess
     await db_session.flush()
     assert await run_spend(db_session, run.id) == 50
     assert await bought_metrics(db_session, project.domain) is None
-
