@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import runpy
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -199,7 +200,9 @@ def test_current_month_is_marked_only_on_screen(
         (_MONTH, "Кейсы\nSEO", "одну строку"),
     ],
 )
-def test_command_rejects_invalid_input(tmp_path: Path, month: str, name: str, reason: str) -> None:
+def test_command_rejects_invalid_input(
+    tmp_path: Path, month: str, name: str, reason: str, capsys: pytest.CaptureFixture[str]
+) -> None:
     path = tmp_path / "keep.csv"
     path.write_bytes(b"previous\n")
     result = _run(path, month, name)
@@ -208,12 +211,39 @@ def test_command_rejects_invalid_input(tmp_path: Path, month: str, name: str, re
     assert "Traceback" not in result.stderr
     assert path.read_bytes() == b"previous\n"
 
+    with pytest.raises(SystemExit) as stopped:
+        kpi1.main(_args(path, month, name))
+    assert stopped.value.code == 2
+    captured = capsys.readouterr()
+    assert reason in captured.err
+    assert "Traceback" not in captured.err
+    assert path.read_bytes() == b"previous\n"
+
 
 def test_output_error_is_reported(migrated_db: None, tmp_path: Path) -> None:
     result = _run(tmp_path, _MONTH, "Кейсы")
     assert result.returncode == 1
     assert "Не удалось записать CSV" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_entry_point_returns_write_error(
+    migrated_db: None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Каталог вместо файла вызывает ошибку записи после штатного чтения базы."""
+    argv = [kpi1.__file__, *_args(tmp_path, _MONTH, "Кейсы")]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(kpi1.__file__, run_name="__main__")
+    assert stopped.value.code == 1
+    captured = capsys.readouterr()
+    assert "Не удалось записать CSV" in captured.err
+    assert str(tmp_path) in captured.err
+    assert "Traceback" not in captured.err
+    assert tmp_path.is_dir()
 
 
 def test_database_error_preserves_file(
