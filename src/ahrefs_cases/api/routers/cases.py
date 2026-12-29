@@ -29,6 +29,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
+from starlette.types import Receive, Scope, Send
 
 from ahrefs_cases import config
 from ahrefs_cases.api.deps import SessionDep, require_right
@@ -220,9 +221,35 @@ async def pack_state(session: SessionDep) -> PackView:
     )
 
 
+class _PackResponse(FileResponse):
+    """Копия принадлежит запросу до конца отправки, включая обрыв соединения."""
+
+    def __init__(self, path: Path, temporary: tempfile.TemporaryDirectory[str]) -> None:
+        super().__init__(path, filename=path.name, media_type="application/zip")
+        self._temporary = temporary
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(self._temporary.cleanup)
+
+
+def _copy_pack(source: Path) -> tempfile.TemporaryDirectory[str]:
+    """Снять копию до проверки, пока новое имя сборки не подменило файл ответа."""
+    temporary = tempfile.TemporaryDirectory(prefix="pack-download-")
+    try:
+        shutil.copyfile(source, Path(temporary.name) / source.name)
+    except BaseException:
+        temporary.cleanup()
+        raise
+    return temporary
+
+
 @router.get("/pack/download")
 async def download_pack(session: SessionDep) -> FileResponse:
-    """Отдать пачку целиком — тем же файлом, что лежит в каталоге выгрузки.
+    """Отдать проверенную копию пачки под исходным именем.
 
     Пачку с кейсом удалённого проекта не отдаём, пока её не пересобрали
     (решение владельца 24.09.2026): удаление унесло кейс, а копия PDF в архиве
@@ -234,10 +261,24 @@ async def download_pack(session: SessionDep) -> FileResponse:
             status_code=status.HTTP_404_NOT_FOUND,
             detail="пачки кейсов нет: она собирается прогоном сборки кейсов",
         )
-    warning = pack_warning(await check_pack(session, path))
-    if warning is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=warning)
-    return FileResponse(path, filename=path.name, media_type="application/zip")
+    try:
+        temporary = await anyio.to_thread.run_sync(_copy_pack, path)
+    except OSError as exc:
+        logger.exception("pack_download_copy_failed")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Не удалось подготовить архив. Повторите скачивание позже.",
+        ) from exc
+    try:
+        target = Path(temporary.name) / path.name
+        warning = pack_warning(await check_pack(session, target))
+        if warning is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=warning)
+        return _PackResponse(target, temporary)
+    except BaseException:
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(temporary.cleanup)
+        raise
 
 
 def _verified_copy(artifact: CaseArtifact, target: Path) -> None:

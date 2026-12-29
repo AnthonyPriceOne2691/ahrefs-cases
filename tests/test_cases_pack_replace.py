@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import tempfile
 from datetime import date
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 from zipfile import BadZipFile, ZipFile
 
 import pytest
+from fastapi import HTTPException
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from ahrefs_cases import config
+from ahrefs_cases.api.routers import cases
 from ahrefs_cases.cases.model import CaseData, Period
 from ahrefs_cases.export import archive
 from ahrefs_cases.export.pdf_renderer import RenderedCase
@@ -105,6 +114,87 @@ def test_open_reader_keeps_first_build_of_same_day(tmp_path: Path) -> None:
     _check_zip(copy, 1)
     _check_zip(second, 2)
     assert archive.newest_pack(tmp_path) == second
+
+
+@pytest.fixture
+def download_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    monkeypatch.setattr(config.export, "output_dir", tmp_path)
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temporary))
+    session = AsyncMock(spec=AsyncSession)
+    rows = MagicMock()
+    digest = hashlib.sha256(b"%PDF-1.7 synthetic 1\n%%EOF").hexdigest()
+    rows.all.return_value = [(digest, False, True)]
+    session.execute.return_value = rows
+    return session
+
+
+def _assert_clean(directory: Path) -> None:
+    assert list((directory / "temporary").iterdir()) == []
+
+
+@pytest.mark.parametrize("replace_before_send", [False, True], ids=["ordinary", "replaced"])
+async def test_download_sends_checked_pack(
+    tmp_path: Path, download_session: AsyncMock, replace_before_send: bool
+) -> None:
+    source = await asyncio.to_thread(_build, tmp_path, 1)
+    expected = await asyncio.to_thread(source.read_bytes)
+    response = await cases.download_pack(download_session)
+    download_session.execute.assert_awaited_once()
+    if replace_before_send:
+        # Проверка завершена, но FileResponse ещё не открыл файл для отправки.
+        assert await asyncio.to_thread(_build, tmp_path, 2) == source
+        assert await asyncio.to_thread(source.read_bytes) != expected
+    transport = ASGITransport(app=response)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        delivered = await client.get("/")
+    assert delivered.status_code == 200
+    assert delivered.headers["content-type"] == "application/zip"
+    assert response.filename == DAY
+    assert delivered.content == expected
+    await asyncio.to_thread(_check_zip, source, 2 if replace_before_send else 1)
+    await asyncio.to_thread(_assert_clean, tmp_path)
+    if replace_before_send:
+        # Для второй сборки в базе нет подтверждённого артефакта.
+        with pytest.raises(HTTPException) as rejected:
+            await cases.download_pack(download_session)
+        assert rejected.value.status_code == 409
+        assert rejected.value.detail == cases.PACK_OF_DELETED
+        await asyncio.to_thread(_assert_clean, tmp_path)
+
+
+async def test_pack_copy_failure_cleans_partial_file(
+    tmp_path: Path, download_session: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await asyncio.to_thread(_build, tmp_path, 1)
+
+    def fail_copy(src: Path, dst: Path) -> None:
+        assert src == source
+        dst.write_bytes(b"PK")
+        raise OSError("сбой записи временного архива")
+
+    monkeypatch.setattr(cases.shutil, "copyfile", fail_copy)
+    with pytest.raises(HTTPException) as rejected:
+        await cases.download_pack(download_session)
+    assert rejected.value.status_code == 503
+    assert "Повторите скачивание" in rejected.value.detail
+    assert str(tmp_path) not in rejected.value.detail
+    download_session.execute.assert_not_awaited()
+    await asyncio.to_thread(_assert_clean, tmp_path)
+    await asyncio.to_thread(_check_zip, source, 1)
+
+
+async def test_interrupted_pack_download_cleans_copy(
+    tmp_path: Path, download_session: AsyncMock
+) -> None:
+    source = await asyncio.to_thread(_build, tmp_path, 1)
+    response = await cases.download_pack(download_session)
+    send = AsyncMock(side_effect=ConnectionError("соединение прервано"))
+    with pytest.raises(ConnectionError, match="соединение прервано"):
+        await response({"type": "http", "method": "GET", "headers": []}, AsyncMock(), send)
+    await asyncio.to_thread(_assert_clean, tmp_path)
+    await asyncio.to_thread(_check_zip, source, 1)
 
 
 def test_failed_build_preserves_previous_zip(

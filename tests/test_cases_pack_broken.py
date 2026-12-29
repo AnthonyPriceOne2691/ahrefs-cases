@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import zlib
 from pathlib import Path
@@ -10,6 +11,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 from fastapi import HTTPException
+from fastapi.responses import FileResponse
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases import config
@@ -91,7 +94,24 @@ async def test_run_copy_checked_separately(tmp_path: Path, session: AsyncMock, k
     assert error.value.status_code == 409
     assert "соберите пачку кейсов заново" in error.value.detail
     assert "удалённого" not in error.value.detail
-    assert (await cases.download_pack(session)).status_code == 200
+    current = await cases.download_pack(session)
+    assert current.status_code == 200
+    await _assert_daily_download(current, tmp_path / "кейсы.zip")
+
+
+async def _assert_daily_download(response: FileResponse, source: Path) -> None:
+    expected = await asyncio.to_thread(source.read_bytes)
+    copy = Path(response.path)
+    independent = not await asyncio.to_thread(copy.samefile, source)
+    transport = ASGITransport(app=response)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        delivered = await client.get("/")
+    assert independent
+    assert response.filename == source.name
+    assert delivered.status_code == 200
+    assert delivered.content == expected
+    assert not await asyncio.to_thread(copy.exists)
+    assert await asyncio.to_thread(source.read_bytes) == expected
 
 
 async def test_good_pack_keeps_both_entries(tmp_path: Path, session: AsyncMock) -> None:
@@ -109,7 +129,7 @@ async def test_good_pack_keeps_both_entries(tmp_path: Path, session: AsyncMock) 
     current = await cases.download_pack(session)
     kept = await runs.download_run_pack(7, session)
     assert current.status_code == kept.status_code == 200
-    assert current.path == path
+    await _assert_daily_download(current, path)
     assert kept.path == tmp_path / KEPT
     assert not await holds_deleted_case(session, path, without=23)
 
