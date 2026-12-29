@@ -15,8 +15,11 @@ from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import IO, Any
+from zipfile import ZipFile
 
 from openpyxl import load_workbook
+from openpyxl.utils.cell import get_column_letter, range_boundaries
+from openpyxl.xml.functions import iterparse
 
 from ahrefs_cases.intake.rejections import UnfitSourceError
 from ahrefs_cases.intake.rows import RawTable, table_from_matrix
@@ -42,8 +45,11 @@ def read_xlsx_stream(stream: IO[bytes], origin: str) -> RawTable:
     try:
         with closing(load_workbook(filename=stream, read_only=True, data_only=True)) as workbook:
             titles = [sheet.title for sheet in workbook.worksheets]
-            cells = [list(row) for row in workbook.worksheets[0].iter_rows(values_only=True)]
+            sheet = workbook.worksheets[0]
+            cells = [list(row) for row in sheet.iter_rows(values_only=True)]
+            sheet_path = sheet._worksheet_path
         missing = _uncached_formulas(stream, cells)
+        merged = _merged_positions(stream, sheet_path, cells)
     # Ловится любое исключение, и это решение, а не небрежность: openpyxl на
     # чужом файле отвечает чем придётся — `BadZipFile` на PDF и CSV, `KeyError`
     # на документе Word, `ParseError` на обрезанном листе, — и каждый не
@@ -63,16 +69,49 @@ def read_xlsx_stream(stream: IO[bytes], origin: str) -> RawTable:
         )
     rows = [[_cell_to_str(cell) for cell in row] for row in cells]
     table = table_from_matrix(origin, rows, where=_sheet_note(titles))
-    if not missing:
+    if not missing and not merged:
         return table
 
     annotated = list(table.rows)
-    for number, positions in missing.items():
+    for number in missing.keys() | merged.keys():
         formulas = tuple(
-            (_column_name(table.columns, index), address) for index, address in positions
+            (_column_name(table.columns, index), address)
+            for index, address in missing.get(number, [])
         )
-        annotated[number - 2] = replace(annotated[number - 2], uncached_formulas=formulas)
+        covered = tuple(
+            (_column_name(table.columns, index), f"{titles[0]}!{address}")
+            for index, address in merged.get(number, [])
+        )
+        annotated[number - 2] = replace(
+            annotated[number - 2], uncached_formulas=formulas, merged_cells=covered
+        )
     return replace(table, rows=tuple(annotated))
+
+
+def _merged_positions(
+    stream: IO[bytes], sheet_path: str, cells: list[list[Any]]
+) -> dict[int, list[tuple[int, str]]]:
+    """Прочитать диапазоны первого листа без разворачивания всей книги в памяти.
+
+    В режиме read_only openpyxl отдаёт покрытые ячейки пустыми. Путь берём у
+    выбранного листа, поскольку его номер в архиве может отличаться от первого.
+    Ограничиваем обход фактическими строками и шириной шапки.
+    """
+    merged: dict[int, list[tuple[int, str]]] = {}
+    if not cells:
+        return merged
+    stream.seek(0)
+    with ZipFile(stream) as archive, archive.open(sheet_path) as source:
+        for _, element in iterparse(source, events=("end",)):
+            if element.tag == "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}mergeCell":
+                left, top, right, bottom = range_boundaries(element.attrib["ref"])
+                for number in range(max(2, top), min(len(cells), bottom) + 1):
+                    first = left + 1 if number == top else left
+                    for column in range(first, min(len(cells[0]), right) + 1):
+                        address = f"{get_column_letter(column)}{number}"
+                        merged.setdefault(number, []).append((column - 1, address))
+            element.clear()
+    return merged
 
 
 def _column_name(columns: tuple[str, ...], index: int) -> str:
