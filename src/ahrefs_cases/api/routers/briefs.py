@@ -18,6 +18,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import Text, literal, update
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 from ahrefs_cases.api.deps import SessionDep, UserDep, require_right
 from ahrefs_cases.export.brief_known import AUTOFILL
@@ -115,7 +117,9 @@ async def edit_brief(
     `user` — тот же пользователь запроса (FastAPI кэширует зависимость), нужен
     подписи «Кто подготовил».
     """
-    project = await session.get(Project, project_id)
+    # Подпись зависит от уже записанного автора. Перечитываем строку под
+    # замком даже при наличии проекта в кэше сессии.
+    project = await session.get(Project, project_id, with_for_update=True, populate_existing=True)
     if project is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"проекта {project_id} нет"
@@ -126,10 +130,19 @@ async def edit_brief(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="; ".join(problems)
         )
     signed = _sign(brief, patch.fields, user)
-    # Новый словарь, а не правка на месте: изменение внутри JSONB ORM не видит.
-    project.brief = brief
-    if patch.nda is not None:
-        project.publishable = not patch.nda
+    changed = {key: brief[key] for key in (*patch.fields, *signed) if key in brief}
+    cleared = [key for key in patch.fields if key not in brief]
+    if patch.fields or patch.nda is not None:
+        stmt = update(Project).where(Project.id == project_id)
+        if patch.fields:
+            remaining = Project.brief.op("-")(literal(cleared, type_=ARRAY(Text)))
+            stmt = stmt.values(brief=remaining.op("||")(literal(changed, type_=JSONB)))
+        if patch.nda is not None:
+            stmt = stmt.values(publishable=not patch.nda)
+        result = await session.scalars(
+            stmt.returning(Project).execution_options(populate_existing=True)
+        )
+        project = result.one()
     logger.info(
         "brief_updated",
         extra={
@@ -139,7 +152,7 @@ async def edit_brief(
             "nda": patch.nda,
         },
     )
-    return BriefView(project_id=project_id, nda=not project.publishable, fields=brief)
+    return BriefView(project_id=project_id, nda=not project.publishable, fields=project.brief)
 
 
 def _merged(brief: dict[str, str], changes: dict[str, str]) -> tuple[dict[str, str], list[str]]:

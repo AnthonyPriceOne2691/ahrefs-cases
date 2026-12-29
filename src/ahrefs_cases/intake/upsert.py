@@ -14,7 +14,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import literal, select, tuple_
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases.intake.drafts import ProjectDraft
@@ -55,6 +56,7 @@ async def upsert_projects(session: AsyncSession, drafts: list[ProjectDraft]) -> 
     created = 0
     updated = 0
     touched: list[Project] = []
+    brief_ids: set[int] = set()
     notices: list[Notice] = []
     for draft in drafts:
         project = existing.get(draft.key)
@@ -67,10 +69,20 @@ async def upsert_projects(session: AsyncSession, drafts: list[ProjectDraft]) -> 
             if notice is not None:
                 notices.append(notice)
             _apply(project, draft)
+            if draft.brief:
+                brief_ids.add(project.id)
             updated += 1
         touched.append(project)
 
     await session.flush()
+    if brief_ids:
+        # После SQL-выражения ORM помечает бриф устаревшим. Обновляем все разом.
+        stmt = (
+            select(Project)
+            .where(Project.id.in_(brief_ids))
+            .execution_options(populate_existing=True)
+        )
+        (await session.scalars(stmt)).all()
     # Номера — после `flush`: у новых проектов их выдаёт база. Дважды один проект
     # (две одинаковые строки файла) — один номер.
     ids = tuple(dict.fromkeys(project.id for project in touched))
@@ -186,5 +198,7 @@ def _apply(project: Project, draft: ProjectDraft) -> None:
     project.publishable = project.publishable and draft.publishable
     project.work_volume = draft.work_volume
     project.notes = draft.notes
-    # Новый словарь, а не правка на месте: изменение внутри JSONB ORM не видит.
-    project.brief = {**(project.brief or {}), **draft.brief}
+    # PostgreSQL объединяет поля с текущей строкой при UPDATE. Между чтением
+    # списка и записью специалист мог дополнить бриф в карточке.
+    if draft.brief:
+        project.brief = Project.brief.op("||")(literal(draft.brief, type_=JSONB))
