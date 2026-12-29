@@ -74,9 +74,9 @@ def read_xlsx_stream(stream: IO[bytes], origin: str) -> RawTable:
 
     annotated = list(table.rows)
     for number in missing.keys() | merged.keys():
+        positions = missing.get(number, [])
         formulas = tuple(
-            (_column_name(table.columns, index), address)
-            for index, address in missing.get(number, [])
+            (_column_name(table.columns, index), address) for index, address in positions
         )
         covered = tuple(
             (_column_name(table.columns, index), f"{titles[0]}!{address}")
@@ -101,9 +101,10 @@ def _merged_positions(
     if not cells:
         return merged
     stream.seek(0)
+    merge_tag = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}mergeCell"
     with ZipFile(stream) as archive, archive.open(sheet_path) as source:
         for _, element in iterparse(source, events=("end",)):
-            if element.tag == "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}mergeCell":
+            if element.tag == merge_tag:
                 left, top, right, bottom = range_boundaries(element.attrib["ref"])
                 for number in range(max(2, top), min(len(cells), bottom) + 1):
                     first = left + 1 if number == top else left

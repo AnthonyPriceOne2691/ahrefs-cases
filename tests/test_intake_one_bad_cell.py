@@ -87,7 +87,8 @@ async def test_one_long_cell_rejects_only_its_row(
     assert error.reason is RejectReason.TOO_LONG
     assert str(limit) in error.detail
     saved = (await db_session.scalars(select(Project))).all()
-    assert {project.domain for project in saved} == {row[0] for i, row in enumerate(rows) if i != 49}
+    expected_domains = {row[0] for i, row in enumerate(rows) if i != 49}
+    assert {project.domain for project in saved} == expected_domains
     assert {project.id for project in saved} == set(report.project_ids)
     boundary = next(project for project in saved if project.domain == rows[48][0])
     assert getattr(boundary, field) == "я" * limit
