@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import zlib
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 from fastapi import HTTPException
@@ -44,11 +45,24 @@ def _write(path: Path, kind: str) -> None:
             archive.writestr("второй.pdf", PDF)
         elif kind == "damaged":
             archive.writestr("кейс.pdf", PDF)
+        elif kind == "deflate":
+            archive.writestr("case.pdf", PDF, compress_type=ZIP_DEFLATED)
     if kind == "damaged":
         path.write_bytes(path.read_bytes().replace(PDF, b"X" * len(PDF)))
+    elif kind == "deflate":
+        data = bytearray(path.read_bytes())
+        # В локальном заголовке ZIP за фиксированными 30 байтами идут имя и допполя.
+        name_size = int.from_bytes(data[26:28], "little")
+        extra_size = int.from_bytes(data[28:30], "little")
+        offset = 30 + name_size + extra_size
+        # BTYPE=11 зарезервирован в DEFLATE и вызывает ошибку распаковки.
+        data[offset] |= 0b110
+        path.write_bytes(data)
+        with ZipFile(path) as archive, pytest.raises(zlib.error):
+            archive.read("case.pdf")
 
 
-@pytest.mark.parametrize("kind", ["broken", "empty", "csv", "damaged"])
+@pytest.mark.parametrize("kind", ["broken", "empty", "csv", "damaged", "deflate"])
 async def test_unusable_pack_is_not_ready(tmp_path: Path, session: AsyncMock, kind: str) -> None:
     _write(tmp_path / "кейсы.zip", kind)
     state = await cases.pack_state(session)
@@ -68,7 +82,7 @@ async def test_unusable_pack_is_not_ready(tmp_path: Path, session: AsyncMock, ki
     session.execute.assert_not_awaited()
 
 
-@pytest.mark.parametrize("kind", ["broken", "empty", "csv", "damaged"])
+@pytest.mark.parametrize("kind", ["broken", "empty", "csv", "damaged", "deflate"])
 async def test_run_copy_checked_separately(tmp_path: Path, session: AsyncMock, kind: str) -> None:
     _write(tmp_path / "кейсы.zip", "valid")
     _write(tmp_path / KEPT, kind)
