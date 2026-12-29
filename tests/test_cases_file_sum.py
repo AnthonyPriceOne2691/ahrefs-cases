@@ -62,7 +62,12 @@ async def _download(url: str, *artifacts: CaseArtifact) -> Response:
     session = AsyncMock(spec=AsyncSession)
     result = Mock()
     result.all.return_value = [
-        (item, Case(id=item.case_id, project_id=item.case_id, anonymized=False), True, "sum.example")
+        (
+            item,
+            Case(id=item.case_id, project_id=item.case_id, anonymized=False),
+            True,
+            "sum.example",
+        )
         for item in artifacts
     ]
     session.execute.return_value = result
