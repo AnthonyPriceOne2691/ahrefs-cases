@@ -38,6 +38,8 @@ class ProjectRow(BaseModel):
     ответ, а не пустота: докупить историю и запустить классификацию."""
 
     score: float | None = None
+    period_note: str | None = None
+    """Предупреждение о группе, рассчитанной до изменения периода работ."""
 
 
 class ReasonRow(BaseModel):

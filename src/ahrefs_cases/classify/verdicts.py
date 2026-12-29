@@ -65,6 +65,8 @@ class Computed:
     """
 
     decision: Decision
+    period_start: date
+    period_end: date
     point_a: points_module.Point
     point_b: points_module.Point
     months: tuple[date, ...]
@@ -153,6 +155,8 @@ async def compute_verdict(
         decision = _conflicting_history(conflicts)
     return Computed(
         decision=decision,
+        period_start=project.period_start,
+        period_end=project.period_end,
         point_a=point_a,
         point_b=point_b,
         months=tuple(months),
@@ -271,7 +275,11 @@ async def store(
         "ruleset_id": ruleset.id,
         "group": decision.group,
         "score": decision.score,
-        "reasons": {"checks": decision.reasons_json(), "sort_key": decision.sort_key},
+        "reasons": {
+            "checks": decision.reasons_json(),
+            "sort_key": decision.sort_key,
+            "work_period": [computed.period_start.isoformat(), computed.period_end.isoformat()],
+        },
         "point_a": _point_json(computed.point_a),
         "point_b": _point_json(computed.point_b),
         "source": computed.source,
@@ -291,8 +299,21 @@ async def store(
             "decided_at": func.now(),
         },
     )
-    await session.execute(stmt)
+    await session.scalars(stmt.returning(Verdict), execution_options={"populate_existing": True})
     project.status = ProjectStatus.CLASSIFIED
+
+
+def period_note(project: Project, verdict: Verdict | None) -> str | None:
+    """Сверить даты работ, независимо от сдвига окон измерения и даты загрузки."""
+    if verdict is None:
+        return None
+    stored = verdict.reasons.get("work_period")
+    current = [project.period_start.isoformat(), project.period_end.isoformat()]
+    if stored is None:
+        changed = verdict.reasons.get("period_changed") is True
+    else:
+        changed = stored != current
+    return "посчитано по прежнему периоду" if changed else None
 
 
 def source_mismatch(stored: MetricSource | None, shown: MetricSource) -> str | None:

@@ -39,7 +39,7 @@ from ahrefs_cases.classify.rules import SUPPORTING_METRICS
 from ahrefs_cases.classify.rulesets import NO_ACTIVE_RULESET, active_ruleset
 from ahrefs_cases.classify.series import bought_countries, load_series
 from ahrefs_cases.classify.thresholds import ThresholdsError
-from ahrefs_cases.classify.verdicts import source_mismatch
+from ahrefs_cases.classify.verdicts import period_note, source_mismatch
 from ahrefs_cases.collect.factory import build_provider
 from ahrefs_cases.collect.purchases import bought_metrics
 from ahrefs_cases.export import removal
@@ -87,7 +87,7 @@ async def list_projects(
             Verdict,
             (Verdict.project_id == Project.id) & (Verdict.ruleset_id == ruleset.id),
         )
-        .order_by(Project.domain)
+        .order_by(Project.domain, Project.id)
         .limit(limit)
         .offset(offset)
     )
@@ -154,8 +154,11 @@ async def project_card(
         if verdict is not None
         else None
     )
+    row = _row(project, verdict)
+    if view is not None and row.period_note:
+        view.points_note = f"Группа — {row.period_note}. {view.points_note}"
     return ProjectCard(
-        project=_row(project, verdict),
+        project=row,
         verdict=view,
         series=[
             SeriesRow(metric=metric.value, points=sorted(points.items()))
@@ -355,6 +358,7 @@ def _row(project: Project, verdict: Verdict | None) -> ProjectRow:
         status=project.status.value,
         group=verdict.group.value if verdict is not None else None,
         score=verdict.score if verdict is not None else None,
+        period_note=period_note(project, verdict),
     )
 
 

@@ -22,6 +22,7 @@ from ahrefs_cases.intake.rejections import Notice, RejectReason
 from ahrefs_cases.storage.geo import WORLDWIDE_LABEL, ahrefs_country, label
 from ahrefs_cases.storage.models.metric_point import MetricPoint
 from ahrefs_cases.storage.models.project import Project
+from ahrefs_cases.storage.models.verdict import Verdict
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +44,13 @@ async def upsert_projects(session: AsyncSession, drafts: list[ProjectDraft]) -> 
         return UpsertResult(created=0, updated=0)
 
     existing = await _load_existing(session, drafts)
+    changed = [
+        project.id
+        for draft in drafts
+        if (project := existing.get(draft.key)) is not None and project.period_end != draft.period_end
+    ]
+    if changed:
+        await _mark_legacy_verdicts(session, changed)
     bought = await _bought_countries(session, [project.id for project in existing.values()])
     created = 0
     updated = 0
@@ -67,6 +75,24 @@ async def upsert_projects(session: AsyncSession, drafts: list[ProjectDraft]) -> 
     # (две одинаковые строки файла) — один номер.
     ids = tuple(dict.fromkeys(project.id for project in touched))
     return UpsertResult(created=created, updated=updated, project_ids=ids, notices=tuple(notices))
+
+
+async def _mark_legacy_verdicts(session: AsyncSession, project_ids: list[int]) -> None:
+    """Старые решения не хранят даты работ. Помним факт смены до пересчёта.
+
+    Дата точки Б может быть сдвинута правилами измерения. Восстанавливать
+    по ней исходный конец работ нельзя. Новые решения уже содержат период.
+    """
+    stmt = (
+        select(Verdict)
+        .where(Verdict.project_id.in_(project_ids))
+        .order_by(Verdict.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    for verdict in await session.scalars(stmt):
+        if "work_period" not in verdict.reasons:
+            verdict.reasons = {**verdict.reasons, "period_changed": True}
 
 
 async def _bought_countries(session: AsyncSession, project_ids: list[int]) -> dict[int, set[str]]:
