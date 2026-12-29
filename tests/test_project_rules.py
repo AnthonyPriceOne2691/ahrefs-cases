@@ -1,21 +1,32 @@
 """Правила проекта для обычного pytest без git и внешних скриптов.
 
 Проверяем все файлы Python в обоих деревьях, включая новые файлы.
-Диагностика указывает первую лишнюю строку, строку обработчика или
-первую строку файла с запрещённым именем. Исходники не исполняются.
+Для исходников продукта дополнительно проверяем сложность штатным Ruff
+и сообщения исключений по правилу blind-error. Каждое нарушение содержит
+путь и номер строки. Проверяемые исходники не исполняются.
 """
 
 from __future__ import annotations
 
 import ast
 import io
+import json
+import re
+import subprocess
+import sys
 import tokenize
 from pathlib import Path
 
 import pytest
 
 _ROOT = Path(__file__).resolve().parents[1]
-_LIMITS = {"src/ahrefs_cases": 500, "tests": 1000}
+_PRODUCT = "src/ahrefs_cases"
+_LIMITS = {_PRODUCT: 500, "tests": 1000}
+_COMPLEXITY = ("C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915")
+_BLIND_ERROR = re.compile(
+    r"raise\s+(?:Exception|BaseException)\("
+    r"""|raise\s+[A-Za-z_]*(?:Error|Exception)\(["'][^"'{}\\]{0,24}["']\)"""
+)
 _FORBIDDEN = {"utils", "helpers", "common", "misc"}
 _BROAD = {"Exception", "BaseException"}
 _LOG_METHODS = {"debug", "info", "warning", "warn", "error", "critical", "exception", "log"}
@@ -122,11 +133,60 @@ def _silent_lines(source: str, filename: str) -> list[int]:
     return sorted(violations)
 
 
+def _complexity_violations(root: Path, paths: list[Path]) -> list[str]:
+    """Использовать те же правила и пороги Ruff для проекта и временных примеров."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "check",
+            "--no-cache",
+            "--output-format=json",
+            "--config",
+            str(_ROOT / "pyproject.toml"),
+            "--config",
+            "lint.ignore=[]",
+            "--select",
+            ",".join(_COMPLEXITY),
+            "--",
+            *(str(path.relative_to(root)) for path in paths),
+        ],
+        cwd=root,
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode in (0, 1), f"Ruff завершился с кодом {result.returncode}: {result.stderr}"
+    findings = json.loads(result.stdout)
+    assert isinstance(findings, list), "Ruff не вернул список диагностик"
+    assert result.returncode == int(bool(findings)), "Код Ruff расходится с диагностикой"
+    problems = []
+    for finding in findings:
+        name = Path(finding["filename"]).relative_to(root.resolve()).as_posix()
+        line = finding["location"]["row"]
+        code = finding["code"]
+        problems.append(f"{name}:{line}: {code}")
+    return sorted(problems)
+
+
+def _blind_error_lines(source: str) -> list[int]:
+    """Как в grep-гейте, ищем совпадения отдельно в каждой строке исходника."""
+    return [
+        number
+        for number, line in enumerate(source.splitlines(), start=1)
+        if _BLIND_ERROR.search(line)
+    ]
+
+
 def _violations(root: Path) -> list[str]:
     problems = []
     for folder, limit in _LIMITS.items():
         paths = sorted(path for path in (root / folder).rglob("*.py") if path.is_file())
         assert paths, f"{folder}:1: нет файлов Python для проверки"
+        if folder == _PRODUCT:
+            problems.extend(_complexity_violations(root, paths))
         for path in paths:
             name = path.relative_to(root).as_posix()
             source = path.read_text(encoding="utf-8-sig")
@@ -137,6 +197,9 @@ def _violations(root: Path) -> list[str]:
                 problems.append(f"{name}:{limit + 1}: {lines} строк при лимите {limit}")
             for line in _silent_lines(source, name):
                 problems.append(f"{name}:{line}: широкий except без диагностики")
+            if folder == _PRODUCT:
+                for line in _blind_error_lines(source):
+                    problems.append(f"{name}:{line}: blind-error")
     return problems
 
 
@@ -149,6 +212,75 @@ def _put(root: Path, name: str, source: str) -> None:
     path = root / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(source, encoding="utf-8")
+
+
+def test_complexity_reports_each_rule_with_location(tmp_path: Path) -> None:
+    samples = {
+        "complexity": "def probe(x):\n" + "    if x:\n        run()\n" * 10,
+        "returns": "def probe(x):\n" + "    if x:\n        return x\n" * 6 + "    return 0\n",
+        "branches": "def probe(x):\n" + "    if x:\n        run()\n" * 13,
+        "arguments": "def probe(a, b, c, d, e, f, g, h, i):\n    pass\n",
+        "statements": "def probe():\n" + "    run()\n" * 51,
+    }
+    for name, source in samples.items():
+        _put(tmp_path, f"{_PRODUCT}/nested/{name}.py", "\n" + source)
+    _put(tmp_path, "tests/test_probe.py", samples["arguments"])
+    assert _violations(tmp_path) == [
+        f"{_PRODUCT}/nested/arguments.py:2: PLR0913",
+        f"{_PRODUCT}/nested/branches.py:2: C901",
+        f"{_PRODUCT}/nested/branches.py:2: PLR0912",
+        f"{_PRODUCT}/nested/complexity.py:2: C901",
+        f"{_PRODUCT}/nested/returns.py:2: PLR0911",
+        f"{_PRODUCT}/nested/statements.py:2: PLR0915",
+    ]
+
+
+def test_complexity_accepts_project_limits(tmp_path: Path) -> None:
+    source = (
+        "def complexity(x):\n"
+        + "    if x:\n        run()\n" * 9
+        + "\ndef returns(x):\n"
+        + "    if x:\n        return x\n" * 5
+        + "    return 0\n"
+        + "\ndef branches(x):\n"
+        + "    if x:\n        run()\n    else:\n        stop()\n" * 6
+        + "\ndef arguments(a, b, c, d, e, f, g, h):\n    pass\n"
+        + "\ndef statements():\n"
+        + "    run()\n" * 50
+    )
+    _put(tmp_path, f"{_PRODUCT}/nested/limits.py", source)
+    _put(tmp_path, "tests/test_probe.py", "")
+    assert _violations(tmp_path) == []
+
+
+def test_blind_error_reports_only_product_lines(tmp_path: Path) -> None:
+    name = f"{_PRODUCT}/nested/errors.py"
+    source = (
+        "def probe():\n"
+        "    raise ValueError('INVALID_GAP')\n"
+        "    raise RuntimeError('123456789012345678901234')\n"
+        "    raise Exception(message)\n"
+        "    raise BaseException()\n"
+        '    raise CustomException("bad")\n'
+    )
+    _put(tmp_path, name, source)
+    _put(tmp_path, "tests/test_probe.py", source)
+    assert _violations(tmp_path) == [f"{name}:{line}: blind-error" for line in range(2, 7)]
+
+
+def test_blind_error_accepts_context_and_structured_errors(tmp_path: Path) -> None:
+    source = (
+        "def probe():\n"
+        "    raise ValueError('1234567890123456789012345')\n"
+        "    raise ValueError('fit22.rank_thresholds: EMPTY_TABLE')\n"
+        "    raise ValueError(f'{operation} failed')\n"
+        "    raise FitCsvError(line, 'INVALID_GAP')\n"
+        "    raise ValueError(message)\n"
+        "    raise\n"
+    )
+    _put(tmp_path, f"{_PRODUCT}/nested/context.py", source)
+    _put(tmp_path, "tests/test_probe.py", "")
+    assert _violations(tmp_path) == []
 
 
 def test_project_rules_detect_injected_file(tmp_path: Path) -> None:
