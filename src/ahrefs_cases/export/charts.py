@@ -154,7 +154,9 @@ def curves_svg(
     marks: list[Mark] = []
     for item in drawable:
         for point, mark in (
-            _point_mark(item, months, top, window_a, a_values.get(item.subject), "end", starts[item.subject]),
+            _point_mark(
+                item, months, top, window_a, a_values.get(item.subject), "end", starts[item.subject]
+            ),
             _point_mark(item, months, top, window_b, (point_b or {}).get(item.subject), "start"),
         ):
             parts.append(point)

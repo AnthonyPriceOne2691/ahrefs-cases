@@ -162,7 +162,9 @@ def test_point_a_without_measurement_in_window_preserves_history() -> None:
     root = ElementTree.fromstring(svg)
     (stroke,) = [node for node in root.findall("{*}path") if node.get("stroke-width") == "2.4"]
     assert stroke.get("d") == "M62.0,180.0 M259.3,109.5 L358.0,38.9"
-    assert not any(node.get("stroke") == SUBJECT_COLORS[_TOP3] for node in root.findall("{*}circle"))
+    assert not any(
+        node.get("stroke") == SUBJECT_COLORS[_TOP3] for node in root.findall("{*}circle")
+    )
 
 
 def test_one_month_does_not_create_a_curve_or_mark() -> None:
