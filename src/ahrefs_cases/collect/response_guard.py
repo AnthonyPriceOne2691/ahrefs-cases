@@ -24,6 +24,9 @@ import logging
 from datetime import date
 from typing import Any
 
+from ahrefs_cases.collect.provider import HistoryPoint
+from ahrefs_cases.storage._enums import Metric
+
 logger = logging.getLogger(__name__)
 
 _MAX_KEYS_IN_ERROR = 12
@@ -93,6 +96,22 @@ def ensure_values_parsed(
             "Форма строки разошлась со спекой endpoint'а."
         )
         raise AhrefsResponseError(message)
+
+
+def monthly_points(points: tuple[HistoryPoint, ...], endpoint: str) -> tuple[HistoryPoint, ...]:
+    """Одна точка на календарный месяц. Противоречие нельзя передавать на запись."""
+    months: dict[date, dict[Metric, float]] = {}
+    for point in points:
+        month = point.at.replace(day=1)
+        values = months.setdefault(month, {})
+        for metric, value in point.values.items():
+            if metric in values and values[metric] != value:
+                message = (
+                    f"{endpoint}: разные значения метрики {metric.value} за месяц {month:%Y-%m}"
+                )
+                raise AhrefsResponseError(message)
+            values[metric] = value
+    return tuple(HistoryPoint(at=month, values=months[month]) for month in sorted(months))
 
 
 def warn_if_not_monthly(points: list[date], endpoint: str, target: str) -> None:

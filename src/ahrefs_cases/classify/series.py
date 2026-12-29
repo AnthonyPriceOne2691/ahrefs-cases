@@ -24,15 +24,26 @@ MetricSeries = Mapping[Metric, Mapping[date, float]]
 здесь обязано сохраниться."""
 
 
-async def load_series(session: AsyncSession, project_id: int, source: MetricSource) -> MetricSeries:
-    """Все точки проекта одним запросом."""
-    stmt = select(MetricPoint.metric, MetricPoint.point_date, MetricPoint.value).where(
-        MetricPoint.project_id == project_id,
-        MetricPoint.source == source,
+async def load_series(
+    session: AsyncSession,
+    project_id: int,
+    source: MetricSource,
+    *,
+    conflicts: set[tuple[Metric, date]] | None = None,
+) -> MetricSeries:
+    """Свести даты месяца к первой точке и сообщить о расхождениях для вердикта."""
+    stmt = (
+        select(MetricPoint.metric, MetricPoint.point_date, MetricPoint.value)
+        .where(MetricPoint.project_id == project_id, MetricPoint.source == source)
+        .order_by(MetricPoint.point_date)
     )
     series: dict[Metric, dict[date, float]] = {}
     for metric, point_date, value in (await session.execute(stmt)).all():
-        series.setdefault(metric, {})[point_date] = float(value)
+        month = point_date.replace(day=1)
+        by_month = series.setdefault(metric, {})
+        first = by_month.setdefault(month, float(value))
+        if first != value and conflicts is not None:
+            conflicts.add((metric, month))
     return series
 
 
@@ -51,7 +62,7 @@ async def bought_countries(
 
 def months_covered(series: MetricSeries, metric: Metric) -> list[date]:
     """Отсортированные месяцы, по которым есть значения метрики."""
-    return sorted(series.get(metric, {}))
+    return sorted({point.replace(day=1) for point in series.get(metric, {})})
 
 
 def aggregate(
@@ -95,10 +106,8 @@ def max_gap_months(months: list[date]) -> int:
     апрелем пропущено два месяца, и именно это число сравнивается с порогом
     `max_series_gap_months`.
     """
-    if len(months) < 2:
-        return 0
-    gaps = [_months_between(previous, current) - 1 for previous, current in pairwise(months)]
-    return max(gaps) if gaps else 0
+    unique = sorted({month.replace(day=1) for month in months})
+    return max((_months_between(a, b) - 1 for a, b in pairwise(unique)), default=0)
 
 
 def _months_between(earlier: date, later: date) -> int:
