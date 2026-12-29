@@ -620,7 +620,12 @@ async def test_library_paginates_cases_and_downloads_the_displayed_pdf(
     await _assert_verified_download(db_session, page_two.id, original, original_digest)
 
     artifacts = (await db_session.scalars(select(CaseArtifact).order_by(CaseArtifact.id))).all()
-    expected = {original: original_digest, first: first_digest, chosen: chosen_digest, older: older_digest}
+    expected = {
+        original: original_digest,
+        first: first_digest,
+        chosen: chosen_digest,
+        older: older_digest,
+    }
     assert [(row.path, row.checksum) for row in artifacts] == [
         (str(path), digest) for path, digest in expected.items()
     ]
