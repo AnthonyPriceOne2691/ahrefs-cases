@@ -37,6 +37,7 @@ from ahrefs_cases.cases import store
 from ahrefs_cases.cases.freshness import case_mismatch
 from ahrefs_cases.classify.rulesets import active_ruleset
 from ahrefs_cases.export.archive import newest_pack
+from ahrefs_cases.export.pdf_renderer import unique_name
 from ahrefs_cases.export.removal import PackCheck, check_pack
 from ahrefs_cases.storage.models.case import Case, CaseArtifact
 from ahrefs_cases.storage.models.project import Project
@@ -329,10 +330,13 @@ async def download_selection(
                 ZipFile(out, "w", ZIP_DEFLATED) as archive,
             ):
                 target = Path(temporary) / "case.pdf"
+                used: set[str] = set()
                 for case_id in wanted:
                     artifact = newest[case_id]
                     _verified_copy(artifact, target)
-                    archive.write(target, arcname=artifact.filename)
+                    # После удаления разделителей имена разных кампаний могут совпасть.
+                    flat_name = artifact.filename.replace("/", " ").replace("\\", " ")
+                    archive.write(target, arcname=unique_name(flat_name, used))
         except BaseException:
             out.unlink(missing_ok=True)
             raise
