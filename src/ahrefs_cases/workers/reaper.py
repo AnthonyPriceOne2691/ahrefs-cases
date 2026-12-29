@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import sys
 import time
 from collections.abc import Callable
@@ -67,6 +68,8 @@ GRACE = timedelta(seconds=60)
 
 BEAT = Path("/tmp/ahrefs-cases-reaper.beat")  # noqa: S108 — отметка внутри своего контейнера
 BEAT_STALE_SEC = 3 * TICK_SEC
+BEAT_FUTURE_SEC = 5
+"""Допустимое опережение отметки при небольшой коррекции системных часов."""
 
 TAIL = (
     "Закрыт реапером: резерв units освобождён, собранное до последнего чекпойнта "
@@ -215,7 +218,10 @@ async def _forever() -> None:
             # и проверка здоровья покажет, что реапер ослеп, а не молчит довольный.
             logger.exception("reaper_sweep_failed", extra={"error": str(exc)})
         else:
-            await asyncio.to_thread(_beat)
+            try:
+                await asyncio.to_thread(_beat)
+            except OSError as exc:
+                logger.exception("reaper_beat_write_failed", extra={"error": str(exc)})
         await asyncio.sleep(TICK_SEC)
 
 
@@ -230,6 +236,14 @@ def check() -> int:
     except (OSError, ValueError) as exc:
         logger.warning("reaper_beat_missing", extra={"error": str(exc)})
         print(f"нет отметки реапера: {exc}", file=sys.stderr)
+        return 1
+    if not math.isfinite(age):
+        logger.warning("reaper_beat_invalid", extra={"age_sec": str(age)})
+        print("некорректное время отметки реапера", file=sys.stderr)
+        return 1
+    if age < -BEAT_FUTURE_SEC:
+        logger.warning("reaper_beat_future", extra={"age_sec": age})
+        print(f"отметка реапера опережает часы на {-age:g} с", file=sys.stderr)
         return 1
     if age > BEAT_STALE_SEC:
         logger.warning("reaper_beat_stale", extra={"age_sec": int(age)})
