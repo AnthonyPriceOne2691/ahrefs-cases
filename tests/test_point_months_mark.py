@@ -17,8 +17,12 @@ from ahrefs_cases.api.routers import projects
 from ahrefs_cases.cases import builder
 from ahrefs_cases.cases.builder import VerdictFormatError, VerdictView, build_case
 from ahrefs_cases.cases.freshness import case_mismatch
+from ahrefs_cases.classify.coverage import CoverageGap
+from ahrefs_cases.classify.decision import Evidence
+from ahrefs_cases.classify.deltas import between
 from ahrefs_cases.classify.points import Point, point_a, point_b
-from ahrefs_cases.classify.thresholds import Windows
+from ahrefs_cases.classify.rules import decide
+from ahrefs_cases.classify.thresholds import GroupRule, Supporting, Thresholds, TrafficRule, Windows
 from ahrefs_cases.classify.verdicts import _point_json
 from ahrefs_cases.export.html_renderer import render_html
 from ahrefs_cases.storage import Group, Metric, MetricSource
@@ -113,7 +117,117 @@ def test_other_metrics_do_not_move_traffic_mark_to_missing_january() -> None:
     assert a.get(TRAFFIC) == 100.0
     assert a.get(Metric.REFDOMAINS) == 15.0
     assert a.months == (FEB,)
+    assert a.months_used == 1
     assert projects._window(_point_json(a), forward=True) == [FEB]
+
+
+def _window_thresholds() -> Thresholds:
+    supporting = Supporting(refdomains_growth_pct_min=10.0, kw_top10_growth_pct_min=10.0)
+    return Thresholds(
+        version="synthetic-windows",
+        windows=Windows(point_a_months=2, point_b_months=2),
+        groups={
+            "good": GroupRule(
+                org_traffic=TrafficRule(growth_pct_min=50.0),
+                supporting=supporting,
+            ),
+            "medium": GroupRule(
+                org_traffic=TrafficRule(growth_pct_min=10.0),
+                supporting=supporting,
+                supporting_required=0,
+            ),
+        },
+    )
+
+
+def test_february_traffic_alone_warns_for_both_january_february_windows() -> None:
+    series = {TRAFFIC: {FEB: 100.0}, Metric.REFDOMAINS: {JAN: 10.0, FEB: 20.0}}
+    thresholds = _window_thresholds()
+    a = point_a(series, JAN, thresholds.windows)
+    b = point_b(series, FEB, thresholds.windows)
+    for point in (a, b):
+        assert point.get(TRAFFIC) == 100.0
+        assert point.get(Metric.REFDOMAINS) == 15.0
+        assert point.months == (FEB,)
+        assert point.months_used == 1
+        assert _point_json(point)["months_used"] == 1
+
+    decision = decide(
+        between(a, b),
+        b,
+        months_after_start=1,
+        max_gap_months=0,
+        thresholds=thresholds,
+        evidence=Evidence(point_a=a, history_starts_at=FEB, period_start=JAN),
+    )
+    assert decision.group is Group.INSUFFICIENT_DATA
+    assert any(reason.subject == "months_after_start" for reason in decision.reasons)
+    notes = [reason for reason in decision.reasons if reason.subject.endswith("_months_used")]
+    assert [reason.subject for reason in notes] == ["point_a_months_used", "point_b_months_used"]
+    for reason in notes:
+        assert reason.fact == 1.0
+        assert reason.threshold == 2.0
+        assert reason.decisive is False
+        assert "1 мес. из 2" in reason.note
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_traffic_window_notes_preserve_case_group_and_means(complete: bool) -> None:
+    traffic = {FEB: 100.0, MAR: 120.0, APR: 140.0, JUN: 200.0}
+    if complete:
+        traffic.update({JAN: 100.0, MAY: 200.0})
+    series = {
+        TRAFFIC: traffic,
+        Metric.REFDOMAINS: {JAN: 10.0, FEB: 20.0, MAY: 20.0, JUN: 40.0},
+    }
+    thresholds = _window_thresholds()
+    a = point_a(series, JAN, thresholds.windows)
+    b = point_b(series, JUN, thresholds.windows)
+    assert a.get(TRAFFIC) == 100.0
+    assert b.get(TRAFFIC) == 200.0
+    assert a.get(Metric.REFDOMAINS) == 15.0
+    assert b.get(Metric.REFDOMAINS) == 30.0
+    decision = decide(
+        between(a, b),
+        b,
+        months_after_start=len(traffic),
+        max_gap_months=0 if complete else 1,
+        thresholds=thresholds,
+        evidence=Evidence(point_a=a),
+    )
+    assert decision.group is Group.GOOD
+    assert decision.sort_key == 100.0
+    notes = [reason for reason in decision.reasons if reason.subject.endswith("_months_used")]
+    expected = [] if complete else ["point_a_months_used", "point_b_months_used"]
+    assert [reason.subject for reason in notes] == expected
+    for reason in notes:
+        assert reason.fact == 1.0
+        assert reason.threshold == 2.0
+        assert reason.decisive is False
+
+
+def test_zero_traffic_counts_and_unbought_month_has_its_own_reason() -> None:
+    series = {TRAFFIC: {FEB: 0.0}, Metric.REFDOMAINS: {JAN: 10.0, FEB: 20.0}}
+    thresholds = _window_thresholds()
+    a = point_a(series, JAN, thresholds.windows)
+    b = point_b(series, MAR, thresholds.windows)
+    assert a.get(TRAFFIC) == 0.0
+    assert a.months_used == 1
+    assert b.months_used == 1
+    gap = CoverageGap(point_a=(), point_b=(MAR,), baseline=())
+    decision = decide(
+        between(a, b),
+        b,
+        months_after_start=1,
+        max_gap_months=0,
+        thresholds=thresholds,
+        evidence=Evidence(point_a=a, gap=gap),
+    )
+    subjects = {reason.subject for reason in decision.reasons}
+    assert "point_a_months_used" in subjects
+    assert "point_b_months_used" not in subjects
+    assert "unbought_months" in subjects
+    assert decision.group is Group.INSUFFICIENT_DATA
 
 
 def test_keywords_total_preserves_actual_months_of_point_a() -> None:
@@ -142,7 +256,9 @@ def test_keywords_total_preserves_actual_months_of_point_a() -> None:
 def test_without_traffic_only_measured_months_are_retained() -> None:
     a = point_a({Metric.KW_TOP3: {FEB: 0.0}}, JAN, Windows())
     assert a.months == (FEB,)
+    assert a.months_used == 0
     empty = point_a({}, JAN, Windows())
+    assert empty.months_used == 0
     assert _point_json(empty)["months"] == []
     assert projects._window(_point_json(empty), forward=True) == []
 

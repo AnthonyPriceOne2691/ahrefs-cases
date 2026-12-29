@@ -33,6 +33,8 @@ class Point:
     values: Mapping[Metric, float]
     derived: Mapping[str, float]
     months_used: int
+    """Число месяцев окна с измеренным трафиком, включая нулевые значения."""
+
     months: tuple[date, ...] | None = None
     """Месяцы измерений для графика. У прежних вердиктов список неизвестен."""
 
@@ -123,13 +125,11 @@ def _average(series: MetricSeries, months: list[date], *, at: date) -> Point:
     — разные вещи, и подмена первого вторым даёт готовый ложный кейс о падении.
     """
     values: dict[Metric, float] = {}
-    used = 0
     for metric, by_month in series.items():
         present = [by_month[month] for month in months if month in by_month]
         if not present:
             continue
         values[metric] = sum(present) / len(present)
-        used = max(used, len(present))
 
     derived: dict[str, float] = {}
     top3 = values.get(Metric.KW_TOP3)
@@ -141,6 +141,8 @@ def _average(series: MetricSeries, months: list[date], *, at: date) -> Point:
     # сохраняем месяцы доступных измерений других метрик.
     traffic = series.get(Metric.ORG_TRAFFIC, {})
     measured = tuple(month for month in months if month in traffic)
+    # Другие метрики могут дополнить ось графика, но не покрытие трафика.
+    used = len(measured)
     if not measured:
         measured = tuple(month for month in months if any(month in row for row in series.values()))
     return Point(at=at, values=values, derived=derived, months_used=used, months=measured)

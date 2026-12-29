@@ -129,7 +129,7 @@ def decide(
 def _short_windows(
     point_a: Point | None, point_b: Point, windows: Windows, gap: CoverageGap | None
 ) -> list[Reason]:
-    """Точка посчитана не по всему окну — сказать, по скольким месяцам.
+    """Сообщить, по скольким месяцам окна усреднён органический трафик.
 
     Отсутствующий месяц окна не обнуляет точку, а просто не участвует в среднем
     (`points._average`). Для дыры в данных Ahrefs это правильно, но человеку
@@ -154,7 +154,7 @@ def _short_windows(
     ):
         if unbought:
             continue
-        if point is None or asked <= 0 or point.months_used >= asked or point.months_used == 0:
+        if point is None or point.get(_TRAFFIC) is None or not 0 < point.months_used < asked:
             continue
         reasons.append(
             Reason(
@@ -163,7 +163,7 @@ def _short_windows(
                 threshold=float(asked),
                 passed=True,
                 note=f"точка посчитана по {point.months_used} мес. из {asked}: "
-                "остальных месяцев окна нет в данных Ahrefs",
+                "за остальные месяцы окна нет данных Ahrefs о трафике",
                 decisive=False,
             )
         )
