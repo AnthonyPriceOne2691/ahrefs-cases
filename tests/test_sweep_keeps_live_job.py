@@ -103,6 +103,25 @@ async def test_sweep_closes_missing_job_with_queue_reason(
     assert "задачи прогона нет в очереди" in run.error
 
 
+@pytest.mark.parametrize(
+    "terminal",
+    [JobStatus.FINISHED, JobStatus.CANCELED, JobStatus.STOPPED],
+)
+async def test_sweep_closes_run_with_terminal_job(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    terminal: JobStatus,
+) -> None:
+    run = await _old_run(db_session, RunStatus.RUNNING, "job-182")
+    state = reaper.JobState(found=True, status=terminal.value)
+    closed = await _sweep(db_session, monkeypatch, Mock(return_value=state))
+    await db_session.refresh(run)
+    assert closed == [run.id]
+    assert run.status is RunStatus.FAILED
+    assert run.finished_at is not None
+    assert f"задача кончилась ({terminal.value})" in run.error
+
+
 async def test_sweep_closes_job_when_worker_disappears(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
