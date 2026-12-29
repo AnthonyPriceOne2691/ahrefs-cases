@@ -158,7 +158,9 @@ def _complexity_violations(root: Path, paths: list[Path]) -> list[str]:
         check=False,
         timeout=60,
     )
-    assert result.returncode in (0, 1), f"Ruff завершился с кодом {result.returncode}: {result.stderr}"
+    assert result.returncode in (0, 1), (
+        f"Ruff завершился с кодом {result.returncode}: {result.stderr}"
+    )
     findings = json.loads(result.stdout)
     assert isinstance(findings, list), "Ruff не вернул список диагностик"
     assert result.returncode == int(bool(findings)), "Код Ruff расходится с диагностикой"
@@ -173,11 +175,8 @@ def _complexity_violations(root: Path, paths: list[Path]) -> list[str]:
 
 def _blind_error_lines(source: str) -> list[int]:
     """Как в grep-гейте, ищем совпадения отдельно в каждой строке исходника."""
-    return [
-        number
-        for number, line in enumerate(source.splitlines(), start=1)
-        if _BLIND_ERROR.search(line)
-    ]
+    lines = source.splitlines()
+    return [number for number, line in enumerate(lines, start=1) if _BLIND_ERROR.search(line)]
 
 
 def _violations(root: Path) -> list[str]:
