@@ -7,6 +7,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy import select
@@ -65,22 +69,55 @@ async def by_version(session: AsyncSession, version: str) -> Ruleset | None:
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
+NO_ACTIVE_RULESET = (
+    "в базе нет активной версии порогов. Засейте её "
+    "(`seed_thresholds`) — классифицировать по умолчаниям нельзя: "
+    "эти пороги никто не утверждал."
+)
+
+
+@dataclass(slots=True)
+class _RunRules:
+    ruleset_id: int | None = None
+
+
+_run_rules: ContextVar[_RunRules | None] = ContextVar("run_rules", default=None)
+
+
+@contextmanager
+def ruleset_scope() -> Iterator[None]:
+    """Закрепить первый выбор порогов до завершения прогона.
+
+    Последовательные ступени цикла наследуют выбор родителя. Между сессиями
+    передаётся только идентификатор неизменяемой версии. Первый выбор делается
+    после штатного засева порогов, когда они действительно понадобились.
+    """
+    if _run_rules.get() is not None:
+        yield
+        return
+    marker = _run_rules.set(_RunRules())
+    try:
+        yield
+    finally:
+        _run_rules.reset(marker)
+
+
 async def active_ruleset(session: AsyncSession) -> Ruleset:
-    """Действующая версия порогов.
+    """Версия порогов прогона или действующая версия вне прогона.
 
     Отсутствие активной версии — ошибка, а не повод взять дефолты: вердикты по
     неутверждённым порогам выглядят как настоящие и расходятся с экспертной
     оценкой молча.
     """
+    scope = _run_rules.get()
+    if scope is not None and scope.ruleset_id is not None:
+        return await session.get_one(Ruleset, scope.ruleset_id)
     stmt = select(Ruleset).where(Ruleset.is_active.is_(True)).order_by(Ruleset.id.desc())
     ruleset = (await session.execute(stmt)).scalars().first()
     if ruleset is None:
-        message = (
-            "в базе нет активной версии порогов. Засейте её "
-            "(`seed_thresholds`) — классифицировать по умолчаниям нельзя: "
-            "эти пороги никто не утверждал."
-        )
-        raise ThresholdsError(message)
+        raise ThresholdsError(NO_ACTIVE_RULESET)
+    if scope is not None:
+        scope.ruleset_id = ruleset.id
     return ruleset
 
 

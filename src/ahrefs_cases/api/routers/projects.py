@@ -36,8 +36,9 @@ from ahrefs_cases.cases.model import CASE_SUBJECTS, SUBJECT_LABELS, Change, Peri
 from ahrefs_cases.classify.deltas import delta_of
 from ahrefs_cases.classify.points import window_from
 from ahrefs_cases.classify.rules import SUPPORTING_METRICS
-from ahrefs_cases.classify.rulesets import active_ruleset
+from ahrefs_cases.classify.rulesets import NO_ACTIVE_RULESET, active_ruleset
 from ahrefs_cases.classify.series import bought_countries, load_series
+from ahrefs_cases.classify.thresholds import ThresholdsError
 from ahrefs_cases.classify.verdicts import source_mismatch
 from ahrefs_cases.collect.factory import build_provider
 from ahrefs_cases.collect.purchases import bought_metrics
@@ -99,15 +100,24 @@ async def list_projects(
     return [_row(project, verdict) for project, verdict in rows]
 
 
-async def _active_verdict(session: SessionDep, project_id: int) -> Verdict | None:
-    """Вердикт проекта по действующей версии порогов — один запрос на двоих.
+async def _active_verdict(session: SessionDep, project_id: int) -> tuple[Ruleset, Verdict | None]:
+    """Версия и решение проекта из одного снимка базы.
 
-    Карточка и графики спрашивают одно и то же: вердикты разных версий живут
-    рядом, и «какой из них действующий» обязано решаться в одном месте.
+    Внешнее соединение сохраняет различие между отсутствием активных порогов
+    и проектом, которому по этим порогам ещё не вынесли вердикт.
     """
-    ruleset = await active_ruleset(session)
-    stmt = select(Verdict).where(Verdict.project_id == project_id, Verdict.ruleset_id == ruleset.id)
-    return (await session.execute(stmt)).scalars().first()
+    stmt = (
+        select(Ruleset, Verdict)
+        .outerjoin(
+            Verdict,
+            (Verdict.ruleset_id == Ruleset.id) & (Verdict.project_id == project_id),
+        )
+        .where(Ruleset.is_active.is_(True))
+    )
+    row = (await session.execute(stmt)).one_or_none()
+    if row is None:
+        raise ThresholdsError(NO_ACTIVE_RULESET)
+    return row[0], row[1]
 
 
 def configured_source() -> MetricSource:
@@ -135,8 +145,7 @@ async def project_card(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"проекта {project_id} нет"
         )
 
-    ruleset = await active_ruleset(session)
-    verdict = await _active_verdict(session, project.id)
+    ruleset, verdict = await _active_verdict(session, project.id)
 
     shown = source or configured_source()
     series = await load_series(session, project.id, shown)
@@ -202,7 +211,7 @@ async def project_charts(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"проекта {project_id} нет"
         )
 
-    verdict = await _active_verdict(session, project.id)
+    _, verdict = await _active_verdict(session, project.id)
     series = await load_series(session, project.id, source or configured_source())
     blocks = curve_blocks(
         chart_series(series),

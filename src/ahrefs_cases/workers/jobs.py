@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases import config
 from ahrefs_cases.classify.candidates import stage2_candidates
-from ahrefs_cases.classify.rulesets import active_ruleset, seed_thresholds
+from ahrefs_cases.classify.rulesets import active_ruleset, ruleset_scope, seed_thresholds
 from ahrefs_cases.classify.verdicts import ClassifyReport, classify_all
 from ahrefs_cases.classify.windows import point_windows
 from ahrefs_cases.collect.factory import build_provider
@@ -107,7 +107,8 @@ async def _cycle(parent_id: int) -> None:
         if only is None:
             return
         try:
-            await _cycle_steps(parent_id, only)
+            with ruleset_scope():
+                await _cycle_steps(parent_id, only)
         finally:
             await _cycle_close(parent_id)
     finally:
@@ -465,7 +466,7 @@ async def _run_guarded(run_id: int, work: object) -> None:
 
     Замок защищает от удаления проекта до завершения пересчёта групп.
     """
-    with run_context(run_id):
+    with run_context(run_id), ruleset_scope():
         try:
             async with work_lock():
                 summary = await work  # type: ignore[misc]
