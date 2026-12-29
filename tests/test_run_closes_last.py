@@ -8,7 +8,8 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import inspect, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ahrefs_cases import config
@@ -240,6 +241,92 @@ async def test_transfer_exception_records_original_reason(
         assert run.units_actual > 0
         assert await _points(session, campaigns[0])
         assert await reserved_units(session) == 0
+
+
+async def test_failed_refresh_preserves_transfer_error_and_run_id(
+    sessions: async_sessionmaker[AsyncSession],
+    campaigns: list[int],
+    provider: AhrefsFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """После отката отказ базы не должен заслонить ошибку переноса."""
+    original = runner.share_twin_points
+    transfer_error = RuntimeError("Ошибка второго переноса")
+    refresh_error = SQLAlchemyError("Не удалось перечитать прогон")
+    calls = 0
+
+    async def fail_transfer(session: AsyncSession, *args: Any, **kwargs: Any) -> int:
+        nonlocal calls
+        calls += 1
+        count = await original(session, *args, **kwargs)
+        if calls == 2:
+            assert count > 0
+            raise transfer_error
+        return count
+
+    async with sessions() as session:
+        author = await system_user(session)
+        run = await open_run(session, author.id, len(campaigns), stage=STAGE1)
+        run_id = run.id
+        await session.commit()
+
+        async def fail_refresh(instance: Run) -> None:
+            assert instance is run
+            assert not session.in_transaction()
+            assert inspect(instance).expired
+            raise refresh_error
+
+        monkeypatch.setattr(runner, "share_twin_points", fail_transfer)
+        monkeypatch.setattr(session, "refresh", fail_refresh)
+        projects = await _projects(session)
+        with pytest.raises(RuntimeError, match="Ошибка второго переноса") as caught:
+            await runner.collect_projects(
+                session,
+                projects,
+                provider,
+                now=_NOW,
+                quota=FixtureQuota(),
+                windows=_WINDOWS,
+                run=run,
+            )
+        assert caught.value is transfer_error
+        assert calls == 2
+
+    records = [
+        record
+        for record in caplog.records
+        if record.name == runner.logger.name and record.getMessage() == "collect_run_status_not_saved"
+    ]
+    assert len(records) == 1
+    assert records[0].run_id == run_id
+    assert records[0].exc_info is not None
+    assert records[0].exc_info[1] is refresh_error
+
+    async with sessions() as session:
+        pending = await session.get(Run, run_id)
+        assert pending is not None
+        assert pending.status is RunStatus.RUNNING
+        assert pending.finished_at is None
+        assert pending.started_at is not None
+        assert await reserved_units(session) > 0
+        spent = await run_spend(session, run_id)
+        assert spent > 0
+        bought = await _points(session, campaigns[0])
+        assert bought
+        later = pending.started_at + timedelta(seconds=config.ahrefs.run_stale_sec + 1)
+        assert await reap_stale_runs(session, now=later) == [run_id]
+        await session.commit()
+
+    async with sessions() as session:
+        failed = await session.get(Run, run_id)
+        assert failed is not None
+        assert failed.status is RunStatus.FAILED
+        assert failed.finished_at == later
+        assert "реапером" in failed.error
+        assert await reserved_units(session) == 0
+        assert await run_spend(session, run_id) == spent
+        assert await _points(session, campaigns[0]) == bought
 
 
 async def test_worker_records_classification_failure_after_collection(
