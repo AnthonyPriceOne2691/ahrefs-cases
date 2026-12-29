@@ -13,11 +13,11 @@
 `scripts/restore.sh`.
 
 **Чего НЕ проверяется, прямым текстом:** восстановление идёт в отдельную
-базу, а не в рабочую. `restore.sh` делает `pg_restore --clean --if-exists`
-по базе `cases` и стёр бы дев-окружение; тест, который сносит базу
-разработчика, снимут после первого же запуска (§4.3b). Поэтому оркестровка
-самого `restore.sh` — остановка сервисов, `casedata.tar`, старт обратно —
-остаётся непокрытой, и это названо, а не спрятано.
+базу, а не в рабочую. `restore.sh` пересоздаёт базу `cases` и стёр бы
+дев-окружение; тест, который сносит базу разработчика, снимут после первого же
+запуска (§4.3b). Порядок шагов самого `restore.sh` — остановка сервисов, права
+роли, `casedata.tar`, старт обратно — проверяет на заглушке
+`test_restore_grants.py`, целиком — стенд.
 """
 
 from __future__ import annotations
@@ -94,6 +94,7 @@ def _tables_in(db: str) -> set[str]:
 @pytest.mark.slow
 @pytest.mark.usefixtures("_scratch_db")
 def test_the_dump_actually_restores(tmp_path: Path) -> None:
+    """M227: дамп `backup.sh` ложится в пустую базу целиком и без жалоб."""
     made = subprocess.run(
         ["bash", str(_ROOT / "scripts" / "backup.sh")],
         cwd=_ROOT,
@@ -115,12 +116,12 @@ def test_the_dump_actually_restores(tmp_path: Path) -> None:
         "cases",
         "-d",
         _PROBE_DB,
-        "--clean",
-        "--if-exists",
+        "--no-acl",
         stdin=dumps[0].read_bytes(),
     )
-    # pg_restore возвращает 1 на предупреждениях о несуществующих объектах
-    # при --clean на пустой базе; судим по результату, а не по коду.
+    # База пустая, как и в `restore.sh` после `createdb`: предупреждать не о чем,
+    # и ненулевой код — настоящая беда.
+    assert restored.returncode == 0, restored.stderr.decode()[:400]
     expected, got = _tables_in("cases"), _tables_in(_PROBE_DB)
     assert got == expected, (
         "восстановленная база отличается по составу таблиц.\n"
