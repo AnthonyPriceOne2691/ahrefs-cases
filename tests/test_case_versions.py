@@ -35,7 +35,7 @@ from ahrefs_cases.export.pdf_renderer import render_pdf
 from ahrefs_cases.intake.accept import accept
 from ahrefs_cases.intake.csv_source import parse_csv_text
 from ahrefs_cases.storage._enums import MetricSource
-from ahrefs_cases.storage.models.case import CaseArtifact
+from ahrefs_cases.storage.models.case import Case, CaseArtifact
 from ahrefs_cases.storage.models.project import Project
 
 # Имена типов PostgreSQL из information_schema.columns.udt_name.
@@ -559,6 +559,72 @@ async def _assert_verified_download(
     assert hashlib.sha256(delivered.content).hexdigest() == copy_digest == digest
     assert not await asyncio.to_thread(copy_path.exists)
     assert await asyncio.to_thread(source.read_bytes) == expected
+
+
+async def test_library_paginates_cases_and_downloads_the_displayed_pdf(
+    db_session: AsyncSession, tmp_path: Path
+) -> None:
+    """Одна строка на кейс даже при нескольких файлах с одинаковым временем."""
+    original, original_digest, first, first_digest = await asyncio.to_thread(
+        _prepare_pdf_collision, tmp_path
+    )
+    project_id, original_id = await _write_previous_records(db_session, original, original_digest)
+    previous = await db_session.get(Case, original_id)
+    assert previous is not None
+    stamp = datetime(2026, 3, 1, tzinfo=UTC)
+    current = Case(
+        project_id=project_id,
+        verdict_id=previous.verdict_id,
+        version=2,
+        anonymized=False,
+        highlights=previous.highlights,
+        status=previous.status,
+        created_at=stamp,
+        updated_at=stamp,
+    )
+    db_session.add(current)
+    await db_session.flush()
+    case_id = current.id
+    (empty,) = await list_cases(db_session, project_id=project_id)
+    assert (empty.id, empty.filename, empty.checksum) == (case_id, None, None)
+
+    chosen = tmp_path / "chosen.pdf"
+    older = tmp_path / "older.pdf"
+    await asyncio.to_thread(HTML(string="<p>Выбранная сборка</p>").write_pdf, target=chosen)
+    await asyncio.to_thread(HTML(string="<p>Ранняя сборка</p>").write_pdf, target=older)
+    chosen_digest = await asyncio.to_thread(_pdf_digest, chosen)
+    older_digest = await asyncio.to_thread(_pdf_digest, older)
+    assert len({first_digest, chosen_digest, older_digest}) == 3
+    first_row = await store_artifact(db_session, case_id=case_id, path=first)
+    first_row.built_at = stamp
+    chosen_row = await store_artifact(db_session, case_id=case_id, path=chosen)
+    chosen_row.built_at = stamp
+    older_row = await store_artifact(db_session, case_id=case_id, path=older)
+    older_row.built_at = datetime(2026, 2, 28, tzinfo=UTC)
+    await db_session.flush()
+    assert first_row.id < chosen_row.id < older_row.id
+    db_session.expunge_all()
+
+    (latest,) = await list_cases(db_session, project_id=project_id)
+    assert (latest.id, latest.filename, latest.checksum) == (case_id, chosen.name, chosen_digest)
+    (page_one,) = await list_cases(db_session, all_versions=True, limit=1, offset=0)
+    (page_two,) = await list_cases(db_session, all_versions=True, limit=1, offset=1)
+    assert page_one == latest
+    assert (page_two.id, page_two.filename, page_two.checksum) == (
+        original_id,
+        original.name,
+        original_digest,
+    )
+    assert await list_cases(db_session, all_versions=True, limit=1, offset=2) == []
+    await _assert_verified_download(db_session, page_one.id, chosen, chosen_digest)
+    await _assert_verified_download(db_session, page_two.id, original, original_digest)
+
+    artifacts = (await db_session.scalars(select(CaseArtifact).order_by(CaseArtifact.id))).all()
+    expected = {original: original_digest, first: first_digest, chosen: chosen_digest, older: older_digest}
+    assert [(row.path, row.checksum) for row in artifacts] == [
+        (str(path), digest) for path, digest in expected.items()
+    ]
+    await asyncio.to_thread(_check_pdf_directory, tmp_path, expected)
 
 
 async def test_previous_reader_finds_numbered_pdf_from_current_build(

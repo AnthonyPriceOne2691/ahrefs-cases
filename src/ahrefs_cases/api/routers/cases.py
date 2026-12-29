@@ -77,10 +77,21 @@ async def list_cases(
     `/api/projects/{id}/case`: вопрос тот же самый («какой файл отправить
     клиенту»), и второй ответ на него разошёлся бы с первым.
     """
+    # Выбираем файл до пагинации в том же порядке, что и при скачивании.
+    # История артефактов не должна занимать несколько строк библиотеки.
+    latest_artifact_id = (
+        select(CaseArtifact.id)
+        .where(CaseArtifact.case_id == Case.id)
+        .order_by(CaseArtifact.built_at.desc(), CaseArtifact.id.desc())
+        .limit(1)
+        .correlate(Case)
+        .scalar_subquery()
+    )
     stmt = (
         select(Case, Project, CaseArtifact)
+        .select_from(Case)
         .join(Project, Project.id == Case.project_id)
-        .outerjoin(CaseArtifact, CaseArtifact.case_id == Case.id)
+        .outerjoin(CaseArtifact, CaseArtifact.id == latest_artifact_id)
         .order_by(Case.created_at.desc(), Case.id.desc())
         .limit(limit)
         .offset(offset)
