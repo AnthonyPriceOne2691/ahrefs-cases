@@ -12,9 +12,9 @@
 from __future__ import annotations
 
 from datetime import date
-from math import isclose
 from typing import TYPE_CHECKING
 
+from ahrefs_cases.cases.format import number
 from ahrefs_cases.classify import points as points_module
 from ahrefs_cases.classify.points import Point
 from ahrefs_cases.classify.series import MetricSeries
@@ -24,11 +24,6 @@ from ahrefs_cases.storage.models.project import Project
 if TYPE_CHECKING:
     # Только для подписи: `builder` зовёт сверку, и рантайм-импорт замкнул бы круг.
     from ahrefs_cases.cases.builder import VerdictView
-
-_SAME_NUMBER = 1e-6
-"""Насколько два числа считаются одним. Точка — среднее по тем же месяцам тем
-же кодом, поэтому расхождение здесь либо нулевое, либо крупное: допуск нужен
-только на то, что число съездило через JSONB и обратно."""
 
 
 def numbers_mismatch(
@@ -89,8 +84,10 @@ def _diverged(stored: Point, fresh: Point) -> list[str]:
     lines = []
     for metric, value in sorted(stored.values.items(), key=lambda item: item[0].value):
         now = fresh.values.get(metric)
-        if now is not None and isclose(value, now, rel_tol=_SAME_NUMBER):
-            continue
-        shown = "в ряду нет" if now is None else f"{now:,.0f}".replace(",", " ")
-        lines.append(f"{metric.value} {value:,.0f}".replace(",", " ") + f" против {shown}")
+        # Относительный допуск на миллионе скрывает целую единицу.
+        # Сверяем числа с тем же округлением, что в тексте, таблице и на графике.
+        recorded = number(value)
+        shown = "в ряду нет" if now is None else number(now)
+        if recorded != shown:
+            lines.append(f"{metric.value} {recorded} против {shown}")
     return lines
