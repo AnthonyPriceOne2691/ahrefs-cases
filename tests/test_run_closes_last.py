@@ -296,7 +296,8 @@ async def test_failed_refresh_preserves_transfer_error_and_run_id(
     records = [
         record
         for record in caplog.records
-        if record.name == runner.logger.name and record.getMessage() == "collect_run_status_not_saved"
+        if record.name == runner.logger.name
+        and record.getMessage() == "collect_run_status_not_saved"
     ]
     assert len(records) == 1
     assert records[0].run_id == run_id
