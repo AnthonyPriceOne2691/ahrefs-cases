@@ -220,6 +220,10 @@ def validate_row(row: RawRow) -> tuple[ProjectDraft | None, list[Rejection], lis
         if column not in MAY_BE_EMPTY and not row.get(column)
     ]
     notices: list[Notice] = []
+    if row.extra_cells:
+        positions = ", ".join(str(number) for number in row.extra_cells)
+        detail = f"За пределами шапки заполнены колонки {positions}. Проверьте разделители."
+        notices.append(Notice(row.row_no, "extra_cells", RejectReason.EXTRA_CELLS, detail))
 
     domain = _parse_domain(row, rejections)
     period = _parse_period(row, rejections)

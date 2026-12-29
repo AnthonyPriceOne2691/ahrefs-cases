@@ -15,7 +15,18 @@ _HEADER = [*REQUIRED_COLUMNS, "notes"]
 
 
 def _site(name: str) -> list[str]:
-    return [f"{name}.example", "2025-01-01", "2025-12-31", "test", "US", "seo", "1", "A", "B", "yes"]
+    return [
+        f"{name}.example",
+        "2025-01-01",
+        "2025-12-31",
+        "test",
+        "US",
+        "seo",
+        "1",
+        "A",
+        "B",
+        "yes",
+    ]
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])

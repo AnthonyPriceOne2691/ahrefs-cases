@@ -11,7 +11,7 @@ XLSX отдал бы `datetime`, CSV — строку, и разница про�
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 
 _HEADER_ROW_NO = 1
@@ -27,6 +27,8 @@ class RawRow:
 
     row_no: int
     values: Mapping[str, str]
+    extra_cells: tuple[int, ...] = ()
+    """Номера заполненных ячеек правее последнего заголовка, начиная с единицы."""
 
     def get(self, column: str) -> str:
         """Значение колонки без окружающих пробелов; нет колонки — пустая строка.
@@ -42,7 +44,7 @@ class RawRow:
         Excel охотно отдаёт сотню пустых строк после данных. Считать их
         отклонёнными значило бы утопить настоящие семь отказов в отчёте.
         """
-        return not any(value.strip() for value in self.values.values())
+        return not self.extra_cells and not any(value.strip() for value in self.values.values())
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,11 +76,35 @@ def build_rows(columns: tuple[str, ...], values: list[list[str]]) -> tuple[RawRo
     значениями: иначе `dict(zip(...))` тихо потерял бы последние колонки, и
     «нет значения» стало бы неотличимо от «нет колонки».
     """
+    return _numbered_rows(columns, enumerate(values, start=_HEADER_ROW_NO + 1))
+
+
+def _numbered_rows(
+    columns: tuple[str, ...], records: Iterable[tuple[int, list[str]]]
+) -> tuple[RawRow, ...]:
+    """Excel дополняет шапку пустыми ячейками до ширины самой длинной строки."""
+    width = len(columns)
+    while width and not columns[width - 1]:
+        width -= 1
     rows: list[RawRow] = []
-    for offset, raw_values in enumerate(values, start=_HEADER_ROW_NO + 1):
-        padded = list(raw_values) + [""] * (len(columns) - len(raw_values))
-        rows.append(RawRow(row_no=offset, values=dict(zip(columns, padded, strict=False))))
+    for row_no, cells in records:
+        extra = tuple(i for i, cell in enumerate(cells[width:], start=width + 1) if cell.strip())
+        padded = cells[:width] + [""] * (width - len(cells))
+        values = dict(zip(columns[:width], padded, strict=True))
+        rows.append(RawRow(row_no=row_no, values=values, extra_cells=extra))
     return tuple(rows)
+
+
+def table_from_records(
+    origin: str, records: Iterator[tuple[int, list[str]]], where: str = ""
+) -> RawTable:
+    """Первая запись задаёт шапку, остальные сохраняют номера строк источника."""
+    header = next(records, None)
+    if header is None:
+        return RawTable(origin=origin, columns=(), rows=(), where=where)
+    columns = normalize_columns(header[1])
+    rows = _numbered_rows(columns, records)
+    return RawTable(origin=origin, columns=columns, rows=rows, where=where)
 
 
 def normalize_columns(header: list[str]) -> tuple[str, ...]:
