@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
 from typing import TypedDict, Unpack
@@ -62,6 +63,9 @@ from ahrefs_cases.storage.models.project import Project
 from ahrefs_cases.storage.models.run import Run, RunItem
 
 logger = logging.getLogger(__name__)
+
+claimed_runs: ContextVar[set[int] | None] = ContextVar("claimed_runs", default=None)
+"""Прогоны, старт которых зафиксировала текущая доставка задания."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,6 +137,9 @@ async def collect_projects(
     # процесса (а его резерв обязан быть виден чужой смете), ни для реапера.
     await session.commit()
 
+    claims = claimed_runs.get()
+    if claims is None:
+        claims = set()
     try:
         return await _execute_run(
             session,
@@ -140,6 +147,7 @@ async def collect_projects(
             run,
             projects,
             RunOptions(now=now, refresh=refresh, quota=quota, windows=windows),
+            claims,
         )
     except Exception as exc:
         # Широко и с логом: любая ошибка вне задач (база, запись, финализация)
@@ -147,7 +155,7 @@ async def collect_projects(
         # `running` и её резерв — в чужой смете. Исключение после этого летит
         # дальше: проглотить его значило бы соврать вызывающему успехом.
         logger.exception("collect_run_crashed", extra={"run_id": run.id})
-        await _fail_run(session, run, exc)
+        await _fail_run(session, run, exc, owned=run.id in claims)
         raise
 
 
@@ -185,6 +193,7 @@ async def _execute_run(
     run: Run,
     projects: Sequence[Project],
     options: RunOptions,
+    claims: set[int],
 ) -> RunReport:
     """Тело прогона. Вынесено, чтобы перехват выше читался одной страницей."""
     # Быстрый отказ до переноса точек и проверки квоты. Окончательное решение
@@ -256,6 +265,7 @@ async def _execute_run(
     await reserve(session, run.id, estimate)
     await start_run(session, run)
     await session.commit()
+    claims.add(run.id)
 
     for skipped in plan.cached:
         await record_cached(session, run.id, skipped.spec.name, skipped.domain)
@@ -420,11 +430,14 @@ async def _run_by_ids(
         )
     await session.commit()
 
+    claims = claimed_runs.get()
+    if claims is None:
+        claims = set()
     try:
-        return await _execute_run(session, engine, run, projects, options)
+        return await _execute_run(session, engine, run, projects, options, claims)
     except Exception as exc:
         logger.exception("collect_run_crashed", extra={"run_id": run.id, "stage": options.stage})
-        await _fail_run(session, run, exc)
+        await _fail_run(session, run, exc, owned=run.id in claims)
         raise
 
 
@@ -471,7 +484,7 @@ async def collect_all(
     )
 
 
-async def _fail_run(session: AsyncSession, run: Run, exc: Exception) -> None:
+async def _fail_run(session: AsyncSession, run: Run, exc: Exception, *, owned: bool) -> None:
     """Закрыть прогон как упавший, не потеряв причину.
 
     Откат обязателен: сессия после ошибки в транзакции не примет ни одной
@@ -479,8 +492,6 @@ async def _fail_run(session: AsyncSession, run: Run, exc: Exception) -> None:
     Уже собранное при этом не теряется — оно зафиксировано чекпойнтами.
     """
     run_id = run.id
-    # Ошибка подготовки у второй доставки не закрывает уже начатую покупку.
-    owned = run.status is RunStatus.RUNNING
     try:
         await session.rollback()
         # Откат сбрасывает загруженные атрибуты даже при expire_on_commit=False.

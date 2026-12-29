@@ -46,9 +46,9 @@ async def pair(
             AsyncSession(left, expire_on_commit=False) as first,
             AsyncSession(right, expire_on_commit=False) as second,
         ):
-            assert await first.scalar(select(func.pg_backend_pid())) != await second.scalar(
-                select(func.pg_backend_pid())
-            )
+            first_pid = await first.scalar(select(func.pg_backend_pid()))
+            second_pid = await second.scalar(select(func.pg_backend_pid()))
+            assert first_pid != second_pid
             project = Project(
                 domain=f"one-{uuid4().hex}.example.com",
                 period_start=date(2026, 5, 1),
@@ -280,8 +280,76 @@ async def test_cycle_and_empty_second_step_start_once(
 async def test_queued_stage_two_updates_count_after_claim(db_session: AsyncSession) -> None:
     author = await system_user(db_session)
     run = await open_run(db_session, author.id, 9, stage=STAGE2)
-    report = await runner.collect_stage2(db_session, [], CountingFixture(), run=run, quota=FixtureQuota())
+    report = await runner.collect_stage2(
+        db_session, [], CountingFixture(), run=run, quota=FixtureQuota()
+    )
     assert report.status == RunStatus.DONE.value
     assert report.projects_total == 0
     assert report.requests_made == 0
     assert run.projects_total == 0
+
+
+@pytest.mark.parametrize("finished", [False, True], ids=["running", "done"])
+async def test_failed_duplicate_cannot_close_owner(
+    pair: tuple[AsyncSession, AsyncSession, int, int],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    finished: bool,
+) -> None:
+    """Владелец начинает сбор, пока вторая доставка ещё готовит задание."""
+    owner, other, run_id, project_id = pair
+    sessions = async_sessionmaker(bind=other.bind, expire_on_commit=False)
+    monkeypatch.setattr(jobs, "get_sessionmaker", lambda: sessions)
+    monkeypatch.setattr(jobs, "work_lock", nullcontext)
+    run = await owner.get(Run, run_id)
+    assert run is not None and run.status is RunStatus.QUEUED
+    reason = "сбой подготовки повторной доставки"
+
+    async def fail_before_claim(session: AsyncSession) -> PointWindows:
+        queued = await session.get(Run, run_id)
+        assert queued is not None and queued.status is RunStatus.QUEUED
+        run.units_estimated = 150
+        run.units_actual = 40
+        await reserve(owner, run_id, 150)
+        await start_run(owner, run)
+        if finished:
+            run.status = RunStatus.DONE
+            run.finished_at = run.started_at
+        await owner.commit()
+        raise RuntimeError(reason)
+
+    monkeypatch.setattr(jobs, "point_windows", fail_before_claim)
+    with pytest.raises(RuntimeError, match=reason):
+        await jobs._run_guarded(run_id, jobs._collect(run_id, refresh=False, only=[project_id]))
+    saved = await other.get(Run, run_id, populate_existing=True)
+    assert saved is not None
+    assert saved.status is (RunStatus.DONE if finished else RunStatus.RUNNING)
+    assert saved.started_at == run.started_at
+    assert saved.finished_at == run.finished_at
+    assert saved.error == ""
+    assert (saved.projects_total, saved.units_estimated, saved.units_actual) == (1, 150, 40)
+    assert await _ledger(other, run_id) == [LedgerKind.RESERVE]
+    assert any(
+        record.getMessage() == "job_failure_without_claim" and record.run_id == run_id
+        for record in caplog.records
+    )
+
+
+async def test_unclaimed_queued_job_records_its_failure(
+    worker_sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Отказ подготовки до старта по-прежнему закрывает ожидающий прогон."""
+    async with worker_sessions() as session:
+        user = await system_user(session)
+        run = await open_run(session, user.id, 1, stage=STAGE1)
+        await session.commit()
+    reason = "сбой подготовки первого исполнителя"
+    monkeypatch.setattr(jobs, "point_windows", AsyncMock(side_effect=RuntimeError(reason)))
+    with pytest.raises(RuntimeError, match=reason):
+        await jobs._run_guarded(run.id, jobs._collect(run.id, refresh=False, only=[]))
+    async with worker_sessions() as session:
+        saved = await session.get(Run, run.id)
+        assert saved is not None and saved.status is RunStatus.FAILED
+        assert reason in saved.error
+        assert saved.started_at is None and saved.finished_at is not None
+        assert await _ledger(session, run.id) == []

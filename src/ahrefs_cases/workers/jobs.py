@@ -1,14 +1,6 @@
-"""Фоновые задачи: прогон сбора, шаг 2 с данными под кейс и сборка пачки кейсов.
+"""Фоновые задачи сбора и сборки кейсов работают в собственных сессиях.
 
-Задача живёт в другом процессе, поэтому у неё **своя** сессия и свои аргументы —
-числа и строки. Ни сессия вызывающего, ни провайдер, ни собранный кейс сюда не
-передаются: в режиме `redis` они просто не доедут.
-
-**Упавшая задача обязана оставить след.** Наблюдателя снаружи у нас нет: реапер
-зависших прогонов из CRM опирался на жёсткий таймаут RQ-джобы, а у нас прогон
-идёт часами и такого таймаута нет (урок L24). Значит, отметить `failed` должна
-сама задача, и именно поэтому здесь широкий `except` — с логом и записью, а не
-с молчанием.
+Очередь передаёт простые аргументы. Исполнитель журналирует ошибки своей задачи.
 """
 
 from __future__ import annotations
@@ -42,6 +34,7 @@ from ahrefs_cases.collect.run_journal import (
 )
 from ahrefs_cases.collect.runner import (
     DuplicateRunReport,
+    claimed_runs,
     collect_case_data,
     collect_projects,
     collect_stage2,
@@ -61,26 +54,12 @@ logger = logging.getLogger(__name__)
 
 
 def collect_job(run_id: int, refresh: bool = False) -> None:
-    """Прогон сбора. `run_id` — прогон, уже созданный при постановке в очередь.
-
-    `refresh` принимается **позиционно** нарочно: очередь пересылает аргументы
-    задачи позиционным списком (`enqueue(job, *args)`), и у RQ они такими же
-    уезжают через сериализацию. Объявленный только-ключевым, он давал
-    `TypeError: collect_job() takes 1 positional argument but 2 were given` —
-    задача не начиналась вовсе, а строка прогона оставалась `queued` навсегда и
-    замком «один активный» блокировала все следующие запуски до реапера.
-    """
+    """Продолжить открытый прогон. Очередь RQ передаёт `refresh` позиционно."""
     asyncio.run(_run_guarded(run_id, _collect(run_id, refresh=refresh)))
 
 
 def stage2_job(run_id: int) -> None:
-    """Шаг 2 по кандидатам, пересчёт групп и данные под кейс — вторая кнопка.
-
-    Отдельной кнопкой, а не хвостом прогона сбора, по решению владельца
-    24.09.2026 (B6): шаг 2 и ступень кейса — дорогие ступени воронки, и тратить
-    на них units должно отдельное нажатие со своей сметой. К этому моменту
-    кандидаты уже известны, поэтому смета точная, а не «на всякий случай».
-    """
+    """Отдельная кнопка со своей сметой для шага 2 и данных под кейс (B6)."""
     asyncio.run(_run_guarded(run_id, _stage2(run_id)))
 
 
@@ -90,14 +69,7 @@ def cases_job(run_id: int) -> None:
 
 
 def chain_job(run_id: int) -> None:
-    """Цикл по проектам файла одной кнопкой: шаг 1 → шаг 2 с данными под кейс → сборка.
-
-    Решение владельца 25.09.2026: «прикрепил файл — смета — прогон — скачать
-    кейсы». Отдельные кнопки (B6) остаются; деньги цикла сторожит смета всего
-    цикла до запуска (`POST /api/runs/chain`) и preflight каждой платной
-    ступени внутри, как у отдельных кнопок. Ступени — те же функции, что у
-    кнопок (урок L63), только по проектам файла.
-    """
+    """Цикл по файлу использует общую смету и preflight каждой платной ступени (L63)."""
     asyncio.run(_cycle(run_id))
 
 
@@ -443,16 +415,9 @@ async def _close_build(session: AsyncSession, run: Run | None, result: CasePack)
 
 
 async def _keep_pack(run: Run | None, run_id: int, before: tuple[Path, int] | None) -> str | None:
-    """Отложить копию пачки этой сборки и записать её путь в снимок прогона.
+    """Сохранить копию для скачивания в транзакции закрытия прогона.
 
-    Копия нужна кнопке «Скачать» в строке журнала: пачка дня одна, следующая
-    сборка её перепишет, а прогон отдаёт то, что собрал сам. Снимок правится
-    в сессии сборки и уходит одной транзакцией с судьбами и закрытием
-    прогона: экран перестаёт опрашивать прогон, как только тот закончился, и
-    записанная следом копия осталась бы без кнопки до перезагрузки.
-
-    Не отложилась (нет места, нет прав на томе) — сборка остаётся сборкой:
-    пачка на «Кейсах» цела, прогон — без копии, лог называет номер прогона.
+    Ошибка копирования оставляет пачку дня доступной и попадает в журнал.
     """
     from ahrefs_cases.export.archive import keep_run_pack
 
@@ -474,15 +439,9 @@ async def _keep_pack(run: Run | None, run_id: int, before: tuple[Path, int] | No
 
 
 async def _run_guarded(run_id: int, work: object) -> None:
-    """Выполнить работу и закрыть прогон — успехом или причиной падения.
-
-    Всё внутри помечается идентификатором прогона: задачи идут параллельно,
-    и без метки их строки в логе не разделить. Ручной `extra={"run_id": …}`
-    ниже оставлен намеренно — он не мешает и читается на месте.
-
-    Замок защищает от удаления проекта до завершения пересчёта групп.
-    """
+    """У каждой доставки свои права завершения и метка прогона в журнале."""
     with run_context(run_id), ruleset_scope():
+        token = claimed_runs.set(set())
         try:
             async with work_lock():
                 summary = await work  # type: ignore[misc]
@@ -494,6 +453,7 @@ async def _run_guarded(run_id: int, work: object) -> None:
             await _finish(run_id, RunStatus.FAILED, failure_reason(exc))
             raise
         finally:
+            claimed_runs.reset(token)
             await dispose_engine()
 
 
@@ -504,9 +464,19 @@ async def _finish(run_id: int, status: RunStatus, note: str, *, only_if_open: bo
     при штатном завершении фоновой задачи.
     """
     async with get_sessionmaker()() as session:
-        run = await session.get(Run, run_id)
+        run = await session.get(Run, run_id, with_for_update=True)
         if run is None:
             logger.warning("job_finish_without_run", extra={"run_id": run_id})
+            return
+        claims = claimed_runs.get()
+        if (
+            status is RunStatus.FAILED
+            and claims is not None
+            and run_id not in claims
+            and run.status is not RunStatus.QUEUED
+            and (run.params_snapshot or {}).get("stage") != CASES
+        ):
+            logger.warning("job_failure_without_claim", extra={"run_id": run_id})
             return
         if only_if_open and run.status not in (RunStatus.QUEUED, RunStatus.RUNNING):
             return
