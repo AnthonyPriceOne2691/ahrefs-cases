@@ -14,6 +14,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, TypedDict
 
+from httpx import ASGITransport, AsyncClient
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from sqlalchemy import bindparam, select, text
 from sqlalchemy.dialects.postgresql import JSONB
@@ -534,6 +535,32 @@ def _check_pdf_directory(directory: Path, expected: dict[Path, str]) -> None:
         assert _pdf_digest(path) == digest
 
 
+async def _assert_verified_download(
+    session: AsyncSession, case_id: int, source: Path, digest: str
+) -> None:
+    """Проверить копию до отправки и сохранность исходного PDF после неё."""
+    expected = await asyncio.to_thread(source.read_bytes)
+    response = await download_case(case_id, session)
+    copy_path = Path(response.path)
+    same_file = await asyncio.to_thread(copy_path.samefile, source)
+    copy_digest = await asyncio.to_thread(_pdf_digest, copy_path)
+
+    # Отправка через ASGI завершает ответ и запускает штатную фоновую очистку.
+    transport = ASGITransport(app=response)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        delivered = await client.get("/")
+
+    assert copy_path != source
+    assert not same_file
+    assert response.filename == source.name
+    assert delivered.status_code == 200
+    assert delivered.headers["content-type"] == "application/pdf"
+    assert delivered.content == expected
+    assert hashlib.sha256(delivered.content).hexdigest() == copy_digest == digest
+    assert not await asyncio.to_thread(copy_path.exists)
+    assert await asyncio.to_thread(source.read_bytes) == expected
+
+
 async def test_previous_reader_finds_numbered_pdf_from_current_build(
     db_session: AsyncSession, tmp_path: Path
 ) -> None:
@@ -571,10 +598,7 @@ async def test_previous_reader_finds_numbered_pdf_from_current_build(
     previous_digest = await asyncio.to_thread(_existing_pdf_digest, previous_reader_path)
     assert previous_digest == artifact["checksum"] == digest
 
-    response = await download_case(saved["id"], db_session)
-    assert Path(response.path) == previous_reader_path
-    assert response.filename == artifact["filename"]
-    assert await asyncio.to_thread(_pdf_digest, Path(response.path)) == digest
+    await _assert_verified_download(db_session, saved["id"], previous_reader_path, digest)
     previous = await db_session.execute(query, {"case_id": original_id})
     old_artifact = previous.mappings().one()
     assert old_artifact["path"] == str(original)
@@ -618,9 +642,7 @@ async def test_current_reader_rebuilds_previous_records_without_overwriting_pdf(
     (previous,) = await list_cases(db_session, project_id=project_id)
     assert (previous.id, previous.version, previous.checksum) == (case_id, 1, digest)
     assert previous.outdated is None
-    response = await download_case(case_id, db_session)
-    assert Path(response.path) == original
-    assert response.filename == original.name
+    await _assert_verified_download(db_session, case_id, original, digest)
     assert _pdf_digest(original) == digest
 
     rebuilt, path = await _build_and_store(db_session, project_id, tmp_path, 2)
@@ -640,4 +662,4 @@ async def test_current_reader_rebuilds_previous_records_without_overwriting_pdf(
     assert stored.filename == original.name
     assert stored.checksum == digest
     assert _pdf_digest(original) == digest
-    assert Path((await download_case(case_id, db_session)).path) == original
+    await _assert_verified_download(db_session, case_id, original, digest)
