@@ -57,7 +57,7 @@ from ahrefs_cases.collect.run_journal import (
 from ahrefs_cases.collect.run_reaper import reap_stale_runs
 from ahrefs_cases.collect.run_report import RunReport
 from ahrefs_cases.collect.scheme import PointWindows
-from ahrefs_cases.storage._enums import RunItemOutcome
+from ahrefs_cases.storage._enums import RunItemOutcome, RunStatus
 from ahrefs_cases.storage.models.project import Project
 from ahrefs_cases.storage.models.run import Run, RunItem
 
@@ -151,6 +151,28 @@ async def collect_projects(
         raise
 
 
+class DuplicateRunReport(RunReport):
+    """Повторная доставка. Исполнитель не получил права завершать прогон."""
+
+
+def _duplicate_report(run: Run) -> DuplicateRunReport:
+    logger.warning(
+        "collect_run_duplicate",
+        extra={"run_id": run.id, "status": run.status.value},
+    )
+    return DuplicateRunReport(
+        run_id=run.id,
+        status=run.status.value,
+        projects_total=run.projects_total,
+        projects_ok=run.projects_ok,
+        projects_skipped=0,
+        projects_failed=run.projects_failed,
+        projects_aborted=0,
+        units_estimated=run.units_estimated,
+        error=run.error,
+    )
+
+
 async def _still_active(session: AsyncSession, run: Run) -> bool:
     """Перечитать строку под блокировкой до ближайшей записи статуса."""
     current = await session.get(Run, run.id, populate_existing=True, with_for_update=True)
@@ -165,6 +187,12 @@ async def _execute_run(
     options: RunOptions,
 ) -> RunReport:
     """Тело прогона. Вынесено, чтобы перехват выше читался одной страницей."""
+    # Быстрый отказ до переноса точек и проверки квоты. Окончательное решение
+    # принимается под блокировкой после расчёта сметы.
+    current = await session.get(Run, run.id, populate_existing=True)
+    if current is None or current.status is not RunStatus.QUEUED:
+        await session.commit()
+        return _duplicate_report(run)
     build = _PLAN_BUILDERS[options.stage]
     today = options.now or date.today()  # noqa: DTZ011 — календарная граница месяца
     # До плана, а не после: перенос отдаёт проекту месяцы, уже купленные другой
@@ -194,12 +222,17 @@ async def _execute_run(
         reserved=await reserved_units(session),
         uncounted=await uncounted_spend(session),
     )
-    # Пока считали смету, прогон мог закрыть сторож или отменить оператор.
-    active = await _still_active(session, run)
-    if not active or not state.may_start:
-        if active:
-            await reject_run(session, run, state.reason)
-            logger.warning("collect_run_rejected", extra={"run_id": run.id, "reason": state.reason})
+    # Две доставки могут одновременно пройти preflight. Блокировка строки
+    # сохраняется до фиксации старта вместе с единственным резервом.
+    current = await session.get(Run, run.id, populate_existing=True, with_for_update=True)
+    if current is None or current.status is not RunStatus.QUEUED:
+        await session.commit()
+        return _duplicate_report(run)
+    if options.stage == 2:
+        run.projects_total = len(projects)
+    if not state.may_start:
+        await reject_run(session, run, state.reason)
+        logger.warning("collect_run_rejected", extra={"run_id": run.id, "reason": state.reason})
         await session.commit()
         return RunReport(
             run_id=run.id,
@@ -385,8 +418,6 @@ async def _run_by_ids(
         run = await open_run(
             session, started_by=author, projects_total=len(projects), stage=stage, job_key=job_key
         )
-    else:
-        run.projects_total = len(projects)
     await session.commit()
 
     try:
@@ -448,11 +479,13 @@ async def _fail_run(session: AsyncSession, run: Run, exc: Exception) -> None:
     Уже собранное при этом не теряется — оно зафиксировано чекпойнтами.
     """
     run_id = run.id
+    # Ошибка подготовки у второй доставки не закрывает уже начатую покупку.
+    owned = run.status is RunStatus.RUNNING
     try:
         await session.rollback()
         # Откат сбрасывает загруженные атрибуты даже при expire_on_commit=False.
         await session.refresh(run)
-        if await _still_active(session, run):
+        if await _still_active(session, run) and (owned or run.status is RunStatus.QUEUED):
             await finish_run(session, run, error=failure_reason(exc))
         await session.commit()
     except SQLAlchemyError:

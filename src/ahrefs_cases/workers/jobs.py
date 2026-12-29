@@ -40,7 +40,12 @@ from ahrefs_cases.collect.run_journal import (
     open_run,
     start_run,
 )
-from ahrefs_cases.collect.runner import collect_case_data, collect_projects, collect_stage2
+from ahrefs_cases.collect.runner import (
+    DuplicateRunReport,
+    collect_case_data,
+    collect_projects,
+    collect_stage2,
+)
 from ahrefs_cases.logs import run_context
 from ahrefs_cases.storage import Group, RunStatus
 from ahrefs_cases.storage.locks import work_lock
@@ -134,11 +139,14 @@ async def _cycle_steps(parent_id: int, only: list[int]) -> None:
 
 
 async def _cycle_open(parent_id: int) -> list[int] | None:
-    """Отметить цикл начатым и вернуть его проекты; `None` — строки цикла нет."""
+    """Начать цикл один раз. Повторная доставка не создаёт дочерних прогонов."""
     async with get_sessionmaker()() as session:
-        parent = await session.get(Run, parent_id)
+        parent = await session.get(Run, parent_id, with_for_update=True)
         if parent is None:
             logger.warning("cycle_without_run", extra={"run_id": parent_id})
+            return None
+        if parent.status is not RunStatus.QUEUED:
+            logger.warning("cycle_duplicate", extra={"run_id": parent_id})
             return None
         await start_run(session, parent)
         await session.commit()
@@ -217,7 +225,7 @@ def _cycle_outcome(children: list[Run]) -> tuple[RunStatus, str]:
     return bad.status, bad.error
 
 
-async def _collect(run_id: int, *, refresh: bool, only: list[int] | None = None) -> str:
+async def _collect(run_id: int, *, refresh: bool, only: list[int] | None = None) -> str | None:
     """Прогон по уже открытому прогону: его создал обработчик запроса.
 
     Строку создаёт API, потому что только он знает, кто нажал кнопку; задача
@@ -238,6 +246,8 @@ async def _collect(run_id: int, *, refresh: bool, only: list[int] | None = None)
             run=run,
             windows=await point_windows(session),
         )
+        if isinstance(report, DuplicateRunReport):
+            return None
         await session.commit()
         # Классификация бесплатна — Ahrefs она не трогает, — и без неё прогон из
         # интерфейса кончался проектами без групп: «Проекты» пустые, собирать
@@ -256,7 +266,7 @@ async def _classify(session: AsyncSession) -> ClassifyReport:
     return report
 
 
-async def _stage2(run_id: int, *, only: list[int] | None = None) -> str:
+async def _stage2(run_id: int, *, only: list[int] | None = None) -> str | None:
     """Кандидаты → шаг 2 → группы заново → данные под кейс тем, у кого он будет.
 
     Шаг 2 продолжает прогон, открытый API. Ступень кейса — своя строка журнала
@@ -270,13 +280,19 @@ async def _stage2(run_id: int, *, only: list[int] | None = None) -> str:
         projects = await _projects(session, only)
         today = date.today()  # noqa: DTZ011 — конец измерения по календарю
         candidates = await stage2_candidates(session, projects, source=source, today=today)
-        if run is not None:
-            run.projects_total = len(candidates)
-            await session.commit()
         if not candidates:
+            current = await session.get(Run, run_id, populate_existing=True, with_for_update=True)
+            if current is None or current.status is not RunStatus.QUEUED:
+                logger.warning("stage2_duplicate", extra={"run_id": run_id})
+                return None
+            current.projects_total = 0
+            await finish_run(session, current)
+            await session.commit()
             return "кандидатов нет: шаг 2 не нужен — за «плохих» дорогие метрики не платятся"
 
         second = await collect_stage2(session, candidates, run=run, windows=windows)
+        if isinstance(second, DuplicateRunReport):
+            return None
         await session.commit()
         if second.status not in (RunStatus.DONE.value, RunStatus.PARTIAL.value):
             return second.error or f"шаг 2 остановлен ({second.status})"
@@ -470,7 +486,9 @@ async def _run_guarded(run_id: int, work: object) -> None:
         try:
             async with work_lock():
                 summary = await work  # type: ignore[misc]
-            await _finish(run_id, RunStatus.DONE, str(summary), only_if_open=True)
+            # Повторная доставка оставляет завершение владельцу прогона.
+            if summary is not None:
+                await _finish(run_id, RunStatus.DONE, str(summary), only_if_open=True)
         except Exception as exc:
             logger.exception("job_failed", extra={"run_id": run_id})
             await _finish(run_id, RunStatus.FAILED, failure_reason(exc))
