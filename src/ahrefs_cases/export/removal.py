@@ -147,9 +147,7 @@ def _pack_contents(pack: Path) -> tuple[int | None, frozenset[str]]:
     return len(pdfs), frozenset(hashlib.sha256(pdf).hexdigest() for pdf in pdfs)
 
 
-async def check_pack(
-    session: AsyncSession, pack: Path, *, without: int | None = None
-) -> PackCheck:
+async def check_pack(session: AsyncSession, pack: Path, *, without: int | None = None) -> PackCheck:
     """Сверить PDF по содержимому. Без читаемых PDF выдача запрещена."""
     count, sums = await asyncio.to_thread(_pack_contents, pack)
     if not sums:
