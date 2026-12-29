@@ -15,9 +15,7 @@ from ahrefs_cases.storage.models.ruleset import Ruleset
 from ahrefs_cases.storage.models.verdict import Verdict
 
 
-async def _campaign(
-    session: AsyncSession, ruleset_id: int, number: int
-) -> tuple[Project, Case]:
+async def _campaign(session: AsyncSession, ruleset_id: int, number: int) -> tuple[Project, Case]:
     domain = "pair.example" if number in (5, 6) else f"campaign-{number}.example"
     project = Project(
         domain=domain,
@@ -52,9 +50,7 @@ async def _campaign(
     return project, case
 
 
-def _artifact(
-    case: Case, at: datetime, fmt: ArtifactFormat = ArtifactFormat.PDF
-) -> CaseArtifact:
+def _artifact(case: Case, at: datetime, fmt: ArtifactFormat = ArtifactFormat.PDF) -> CaseArtifact:
     name = f"case-{case.id}-{at:%Y%m%d%H%M}.{fmt.value}"
     return CaseArtifact(case_id=case.id, fmt=fmt, path=name, filename=name, built_at=at)
 
