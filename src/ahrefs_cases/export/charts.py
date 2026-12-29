@@ -31,9 +31,11 @@ from ahrefs_cases.cases.model import KW_TOTAL, CaseSeries
 from ahrefs_cases.classify.points import KW_TOP10
 from ahrefs_cases.export.axis import (
     after_end_shade,
+    calendar_axis,
     end_mark,
     label_step,
     month_labels,
+    month_number,
     month_ticks,
     window_band,
 )
@@ -93,8 +95,9 @@ def curves_svg(
     window_b: Sequence[date] = (),
     point_a: Mapping[str, float] | None = None,
     point_b: Mapping[str, float] | None = None,
+    grouping: Grouping = Grouping.MONTH,
 ) -> str:
-    """Один график: одна или несколько кривых на общей шкале месяцев.
+    """Один график: одна или несколько кривых на общей календарной шкале.
 
     Пустой список рядов даёт пустую строку, а не пустые оси: «метрику не
     покупали» и «метрика равна нулю» — разные утверждения (урок L30).
@@ -103,7 +106,9 @@ def curves_svg(
     if not drawable:
         return ""
 
-    months = sorted({month for item in drawable for month, _ in item.points})
+    measured = {month for item in drawable for month, _ in item.points}
+    # Заполняем только шкалу. Пустое деление не создаёт измерения в ряду.
+    months = calendar_axis(min(measured), max(measured), grouping.months)
     # Потолок шкалы считается и по точкам А и Б: крайние узлы линии — это они,
     # и «454» при месячном максимуме «400» вылезал за верхнюю кромку холста
     # (найдено на `client-09.example`, квартальный и годовой шаг).
@@ -156,7 +161,7 @@ def curves_svg(
                 marks.append(mark)
     obstacles = [*_axis_marks(top), *(hint for hint in (start_hint, end_hint) if hint)]
     parts.append(spread(marks, obstacles, field=_FIELD))
-    xs = [_x(month, months) for month in months]
+    xs = list(at.values())
     room = _WIDTH - _LEFT - _RIGHT
     parts.append(month_ticks(xs, label_step(len(months), room), base=_HEIGHT - _BOTTOM))
     parts.append(month_labels(months, xs, baseline=_HEIGHT - _BOTTOM + 13))
@@ -175,8 +180,9 @@ def curves_svg(
 def _x(month: date, months: Sequence[date]) -> float:
     if len(months) < 2:
         return _LEFT
-    step = (_WIDTH - _LEFT - _RIGHT) / (len(months) - 1)
-    return _LEFT + months.index(month) * step
+    first = month_number(months[0])
+    span = month_number(months[-1]) - first
+    return _LEFT + (month_number(month) - first) * (_FIELD_WIDTH / span)
 
 
 def _y(value: float, top: float) -> float:
@@ -478,6 +484,7 @@ def curve_blocks(
             rows,
             period_start=folded_start,
             period_end=folded_end,
+            grouping=grouping,
             window_a=bands[0],
             window_b=bands[1],
             point_a=point_a,

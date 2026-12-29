@@ -48,6 +48,11 @@ class Grouping(StrEnum):
     QUARTER = "quarter"
     YEAR = "year"
 
+    @property
+    def months(self) -> int:
+        """Расстояние между соседними делениями календарной оси в месяцах."""
+        return {Grouping.MONTH: 1, Grouping.QUARTER: 3, Grouping.YEAR: 12}[self]
+
 
 _FLOW_SUBJECTS = frozenset(metric.value for metric in FLOW_METRICS)
 """Подписи потоков строками: ряды кривых адресуются `subject`, и среди них есть

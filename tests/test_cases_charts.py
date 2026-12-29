@@ -27,7 +27,8 @@ from ahrefs_cases.cases.builder import VerdictView, build_case
 from ahrefs_cases.cases.model import CaseSeries
 from ahrefs_cases.classify.points import KW_TOP10, Point
 from ahrefs_cases.export import pdf_renderer
-from ahrefs_cases.export.charts import SUBJECT_COLORS, curves_svg
+from ahrefs_cases.export.charts import SUBJECT_COLORS, curve_blocks, curves_svg
+from ahrefs_cases.export.grouping import Grouping
 from ahrefs_cases.export.html_renderer import render_html
 from ahrefs_cases.storage._enums import Group, Metric
 from ahrefs_cases.storage.models.project import Project
@@ -133,6 +134,81 @@ def test_missing_month_is_not_interpolated() -> None:
     assert path is not None
     assert path.group(1).count("L") == 4  # пять точек — четыре отрезка
     assert "C" not in path.group(1)  # кривых Безье нет, значит нет и сглаживания
+
+
+def test_calendar_axis_preserves_missing_month_and_work_boundaries() -> None:
+    """Строка 64. Март занимает место на оси даже без измерения."""
+    months = _months(6)
+    measured = [months[i] for i in (0, 1, 3, 4, 5)]
+    item = _series("org_traffic", [10.0, 20.0, 40.0, 50.0, 60.0], measured)
+    svg = curves_svg([item], period_start=months[2], period_end=months[4])
+    root = ElementTree.fromstring(svg)
+    lines = root.findall("{*}line")
+    ticks = [float(node.attrib["x1"]) for node in lines if node.get("opacity") == "0.7"]
+    assert ticks == [62.0, 121.2, 180.4, 239.6, 298.8, 358.0]
+    labels = [node for node in root.findall("{*}text") if node.get("font-size") == "7.5"]
+    assert [node.text for node in labels] == ["01.25", "02.25", "03.25", "04.25", "05.25", "06.25"]
+    assert [float(node.attrib["x"]) for node in labels] == ticks
+    boundaries = [float(node.attrib["x1"]) for node in lines if node.get("stroke-dasharray")]
+    assert boundaries == [180.4, 298.8]
+    assert "старт работ" in svg
+    assert "конец работ" in svg
+    paths = root.findall("{*}path")
+    (stroke,) = [node for node in paths if node.get("stroke-width") == "2.4"]
+    xs = [float(x) for x in re.findall(r"[ML]([\d.]+),", stroke.attrib["d"])]
+    assert xs == [62.0, 121.2, 239.6, 298.8, 358.0]
+    assert xs[2] - xs[1] == pytest.approx(2 * (xs[1] - xs[0]))
+
+
+@pytest.mark.parametrize(
+    ("grouping", "dates", "expected"),
+    [
+        (
+            Grouping.MONTH,
+            [date(2024, 11, 1), date(2025, 1, 1), date(2025, 2, 1)],
+            ["11.24", "12.24", "01.25", "02.25"],
+        ),
+        (
+            Grouping.QUARTER,
+            [date(2024, 10, 1), date(2025, 4, 1), date(2025, 7, 1)],
+            ["10.24", "01.25", "04.25", "07.25"],
+        ),
+        (
+            Grouping.YEAR,
+            [date(2023, 1, 1), date(2025, 1, 1), date(2026, 1, 1)],
+            ["01.23", "01.24", "01.25", "01.26"],
+        ),
+    ],
+)
+def test_calendar_axis_keeps_empty_period_across_years(
+    grouping: Grouping, dates: list[date], expected: list[str]
+) -> None:
+    item = _series("org_traffic", [10.0, 20.0, 30.0], dates)
+    (block,) = curve_blocks([item], period_start=dates[0], grouping=grouping)
+    root = ElementTree.fromstring(block["svg"])
+    labels = [node for node in root.findall("{*}text") if node.get("font-size") == "7.5"]
+    assert [node.text for node in labels] == expected
+    assert [float(node.attrib["x"]) for node in labels] == [62.0, 160.7, 259.3, 358.0]
+    paths = root.findall("{*}path")
+    (stroke,) = [node for node in paths if node.get("stroke-width") == "2.4"]
+    assert re.findall(r"[ML]([\d.]+),", stroke.attrib["d"]) == ["62.0", "259.3", "358.0"]
+
+
+def test_calendar_axis_preserves_dense_series_geometry() -> None:
+    months = _months(4, date(2024, 11, 1))
+    item = _series("org_traffic", [0.0, 10.0, 20.0, 10.0], months)
+    svg = curves_svg([item], period_start=months[0], period_end=months[-1])
+    root = ElementTree.fromstring(svg)
+    paths = root.findall("{*}path")
+    (stroke,) = [node for node in paths if node.get("stroke-width") == "2.4"]
+    assert stroke.attrib["d"] == "M62.0,180.0 L160.7,109.5 L259.3,38.9 L358.0,109.5"
+    assert [box.body for box in _boxes(svg) if box.size == 7.5] == [
+        "11.24",
+        "12.24",
+        "01.25",
+        "02.25",
+    ]
+    assert "конец работ" not in svg
 
 
 def test_monthly_top10_needs_both_buckets() -> None:
