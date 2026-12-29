@@ -89,7 +89,7 @@ def _words(table: str) -> Words:
 
 _TOPIC_WORDS = _words(r"""
 fashion        одежд|обув|мод[аеуы]\b|модн|белье\b|сумк|ювелир|бижутер|fashion|cloth|apparel
-travel         путешеств|туризм|турист|туроператор|турагент|тур(?:ы|ов|а)?\b|отел|гостиниц|хостел|авиа|курорт|отдых|travel|touris|tours?\b|hotel|flight
+travel         путешеств|туризм|турист|туроператор|турагент|тур(?:ы|ов|а)?\b|отел|гостиниц|хостел|авиа(?:билет|перелет|рейс|компани|тур|путешеств|перевоз|\b)|курорт|отдых|travel|touris|tours?\b|hotel|flight
 health         медиц|здоров|клиник|аптек|фарм|стомат|врач|лечени|больниц|health|medic|clinic|pharm|dental
 finance        финанс|банк(?!ет)|кредит|займ|заем|ипотек|страхов|инвест|крипт|форекс|брокер|валют|бухгалт|налог|платеж|financ|fintech|bank|loan|credit|insur|invest|crypto|forex|trading
 auto           авто(?!мат|р)|шин(?:ы|а)?\b|шиномонтаж|запчаст|мото|car\b|cars\b|auto\b|automotive|vehicle
@@ -97,7 +97,7 @@ pets           зоо|животн|питом|собак|кошк|кошек|в�
 beauty         красот|космет|парфюм|макияж|маникюр|барбер|beauty|cosmetic|skincare|makeup|perfum
 sport          спорт|фитнес|трениров|тренажер|велосипед|йог[аеиу]\b|sport|fitness|gym\b|yoga
 food           ед(?:а|ы|у|ой)\b|питани|продуктов(?:ый|ая|ые|ых)\b|ресторан|кафе\b|кулинар|рецепт|напит|кофе|пицц|суши|food|restaurant|recipe|grocer|cafe\b|coffee
-entertainment  игр|развлеч|кино|казино|гемблинг|беттинг|букмекер|музык|концерт|фильм|сериал|аниме|квест|досуг|game|gaming|casino|gambl|betting|movie|music|anime|entertain
+entertainment  игр(?!ист)|развлеч|кино(?!лог)|казино|гемблинг|беттинг|букмекер|музык|концерт|фильм|сериал|аниме|квест|досуг|game|gaming|casino|gambl|betting|movie|music|anime|entertain
 education      детск\w* сад|образова|обучени|обучающ|курс|школ|университет|вуз|колледж|репетитор|учеб|тренинг|вебинар|educat|course|school|universit|learning|tutor
 hobby          хобби|рукодел|творчеств|рисовани|вязани|шитье|коллекцион|рыбалк|охот|handmade|craft|hobby|fishing|hunting
 it             софт|программн|программир|разработ|автоматизац|приложени|хостинг|облачн|кибер|айти|ит\b|it\b|software|saas|devops|hosting|cloud|cyber|tech\b
@@ -161,13 +161,13 @@ def _service_kind(facts: BriefFacts, _brief: Mapping[str, str]) -> str:
 def _project_kind(facts: BriefFacts, _brief: Mapping[str, str]) -> str:
     """По трафику точки А: был — рост существующего сайта, ноль — запуск нового.
 
-    Точка А позже старта — «на старте» неправда: называется её месяц (Z67).
+    Трафик усреднён по месяцам точки А. Для поздней точки указываем начало окна (Z67).
     """
     traffic = facts.traffic_start
     if traffic is None or traffic < 0:
         return ""
     if facts.point_a_from is not None:
-        where = f"в {facts.point_a_from:%m.%Y}, первом месяце данных Ahrefs,"
+        where = f"в точке А, с {facts.point_a_from:%m.%Y},"
         if traffic == 0:
             return f"{_label('project_kind', 'launch')} ({where} трафика не было)"
         return f"{_label('project_kind', 'growth')} (трафик {where} — {number(traffic)})"

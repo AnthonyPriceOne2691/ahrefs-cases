@@ -20,13 +20,15 @@ from weasyprint.formatting_structure import boxes
 
 from ahrefs_cases.cases.model import CaseData, Change, Period
 from ahrefs_cases.cases.stoplist import check, pr_note
-from ahrefs_cases.classify.deltas import Delta
+from ahrefs_cases.classify.deltas import Delta, delta_of
+from ahrefs_cases.classify.points import point_a
+from ahrefs_cases.classify.thresholds import Windows
 from ahrefs_cases.export import pdf_renderer
 from ahrefs_cases.export.ahrefs_links import report_links
 from ahrefs_cases.export.brief_known import BriefFacts, known_for
 from ahrefs_cases.export.brief_sheet import EMPTY, brief_sections, printed_fields
 from ahrefs_cases.export.html_renderer import render_html
-from ahrefs_cases.storage._enums import Group
+from ahrefs_cases.storage._enums import Group, Metric
 from ahrefs_cases.storage.brief import FIELDS, FIELDS_BY_KEY, SECTIONS
 
 
@@ -140,6 +142,50 @@ def test_sheet_and_card_take_the_file_from_one_place() -> None:
     assert rows["Бюджет проекта / объём работ"] == known["budget"]
     assert known["topic"] == "Путешествия (по нише «путешествия»)"  # M134
     assert {key: rows[FIELDS_BY_KEY[key].label] for key in known} == known  # M136
+
+
+@pytest.mark.parametrize(
+    ("march", "april", "average", "expected"),
+    [
+        (
+            100.0,
+            200.0,
+            150.0,
+            "Рост существующего сайта (трафик в точке А, с 03.2026, — 150)",
+        ),
+        (
+            0.0,
+            0.0,
+            0.0,
+            "Запуск нового сайта (в точке А, с 03.2026, трафика не было)",
+        ),
+    ],
+)
+def test_late_point_a_names_the_start_of_the_average_window(
+    march: float, april: float, average: float, expected: str
+) -> None:
+    period = Period(start=date(2026, 1, 1), end=date(2026, 8, 1))
+    first, second = date(2026, 3, 1), date(2026, 4, 1)
+    series = {Metric.ORG_TRAFFIC: {first: march, second: april}}
+    point = point_a(series, first, Windows(point_a_months=2))
+    traffic = point.get(Metric.ORG_TRAFFIC)
+    assert traffic == average
+    assert point.months == (first, second)
+    change = Change("org_traffic", delta_of(traffic, 300.0))
+    case = _case(period=period, window_a=point.months, changes=(change,))
+    facts = BriefFacts(
+        niche=case.niche,
+        work_volume=case.work_volume,
+        service=case.service,
+        period=case.period,
+        group=case.group,
+        traffic_start=traffic,
+        point_a_from=first,
+    )
+    known = known_for(facts, {})
+    assert known["project_kind"] == expected
+    assert _rows(case)["Вид проекта"] == known["project_kind"]
+    assert expected in render_html(case)
 
 
 def test_sheet_prints_what_the_service_knows_with_its_source() -> None:
