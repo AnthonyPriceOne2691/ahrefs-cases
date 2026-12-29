@@ -99,6 +99,39 @@ def _reasons(decision: Decision) -> dict[str, Reason]:
     return {reason.subject: reason for reason in decision.reasons}
 
 
+def test_any_two_metrics_pass() -> None:
+    """Любая пара подтверждает good. Топ-3 и топ-10 вместе дают одну метрику."""
+    rules = _rules(dr=5.0, required=2, top3=50.0)
+    refs = "good.refdomains_pct"
+    dr = "good.dr_abs"
+    top10 = "good.kw_top10_pct"
+    top3 = "good.kw_top3_pct"
+    checks = (refs, dr, top10, top3)
+    cases = (
+        ({refs, dr}, 2.0, Group.GOOD),
+        ({refs, top10}, 2.0, Group.GOOD),
+        ({refs, top3}, 2.0, Group.GOOD),
+        ({dr, top10}, 2.0, Group.GOOD),
+        ({dr, top3}, 2.0, Group.GOOD),
+        ({top10, top3}, 1.0, Group.MEDIUM),
+    )
+    for passed, count, expected in cases:
+        decision = _decide(
+            refdomains=(100.0, 160.0 if refs in passed else 100.0),
+            dr=(20.0, 26.0 if dr in passed else 20.0),
+            top10=(200.0, 320.0 if top10 in passed else 200.0),
+            top3=(40.0, 70.0 if top3 in passed else 40.0),
+            rules=rules,
+        )
+        reasons = _reasons(decision)
+        assert {key for key in checks if reasons[key].passed} == passed
+        required = reasons["good.supporting_required"]
+        assert required.fact == count, passed
+        assert required.threshold == 2.0, passed
+        assert required.passed is (expected is Group.GOOD), passed
+        assert decision.group is expected, passed
+
+
 def test_two_of_three_with_dr_is_good() -> None:
     """M170: ссылающиеся домены +60 % и DR +6 при пороге 5 — две из трёх, «хороший»."""
     decision = _decide()

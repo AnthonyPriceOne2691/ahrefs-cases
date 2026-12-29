@@ -26,6 +26,8 @@ from ahrefs_cases.classify.candidates import stage2_candidates
 from ahrefs_cases.classify.rulesets import seed_thresholds
 from ahrefs_cases.collect.endpoints import DOMAIN_RATING_HISTORY, PAGES_HISTORY, EndpointSpec
 from ahrefs_cases.collect.fixtures.provider import AhrefsFixture
+from ahrefs_cases.collect.fixtures.scenarios import ScenarioName
+from ahrefs_cases.collect.fixtures.table import ScenarioTable
 from ahrefs_cases.collect.plan import stage2_specs
 from ahrefs_cases.collect.provider import HistoryRequest, HistoryResult
 from ahrefs_cases.collect.runner import collect_all, collect_stage2
@@ -42,7 +44,7 @@ COLUMNS = (
 NOW = date(2026, 9, 15)
 
 GROWING = ["d0.example.com", "d7.example.com", "d14.example.com"]
-"""Домены со сценарием `steady_growth` в data/fixtures/scenarios.yml."""
+"""Домены с явно заданным устойчивым ростом."""
 
 FALLING = ["d2.example.com", "d9.example.com", "d16.example.com"]
 """Домены со сценарием `decline` — по ним кейса не будет."""
@@ -50,7 +52,10 @@ FALLING = ["d2.example.com", "d9.example.com", "d16.example.com"]
 
 class CountingFixture(AhrefsFixture):
     def __init__(self) -> None:
-        super().__init__()
+        assignments = dict.fromkeys(GROWING, ScenarioName.STEADY_GROWTH)
+        assignments.update(dict.fromkeys(FALLING, ScenarioName.DECLINE))
+        assignments["empty.example.com"] = ScenarioName.EMPTY
+        super().__init__(table=ScenarioTable(assignments=assignments))
         self.calls: list[tuple[str, str]] = []
 
     async def fetch_history(self, spec: EndpointSpec, request: HistoryRequest) -> HistoryResult:
@@ -81,7 +86,7 @@ async def _candidates(session: AsyncSession) -> list[int]:
 async def test_prefilter_keeps_growth_and_drops_decline(db_session: AsyncSession) -> None:
     """C9: кандидатами становятся выросшие, а не все подряд — по мере вердикта."""
     await _load(db_session, GROWING + FALLING)
-    await collect_all(db_session, AhrefsFixture(), now=NOW)
+    await collect_all(db_session, CountingFixture(), now=NOW)
     ids = await _ids(db_session)
 
     candidates = await _candidates(db_session)
@@ -96,7 +101,7 @@ async def test_stage2_asks_only_candidates(db_session: AsyncSession) -> None:
     экономия воронки, и меряется она числом запросов, а не намерением.
     """
     await _load(db_session, GROWING + FALLING)
-    await collect_all(db_session, AhrefsFixture(), now=NOW)
+    await collect_all(db_session, CountingFixture(), now=NOW)
     candidates = await _candidates(db_session)
     provider = CountingFixture()
 
@@ -119,11 +124,11 @@ async def test_stage2_asks_only_candidates(db_session: AsyncSession) -> None:
 async def test_declining_projects_have_no_expensive_metrics(db_session: AsyncSession) -> None:
     """C9: у «плохих» в базе нет метрик шага 2 — за них не платили."""
     await _load(db_session, GROWING + FALLING)
-    await collect_all(db_session, AhrefsFixture(), now=NOW)
+    await collect_all(db_session, CountingFixture(), now=NOW)
     ids = await _ids(db_session)
     candidates = await _candidates(db_session)
 
-    await collect_stage2(db_session, candidates, AhrefsFixture(), now=NOW)
+    await collect_stage2(db_session, candidates, CountingFixture(), now=NOW)
 
     for domain in FALLING:
         stmt = select(MetricPoint).where(
@@ -136,7 +141,10 @@ async def test_declining_projects_have_no_expensive_metrics(db_session: AsyncSes
 async def test_project_without_data_is_not_a_candidate(db_session: AsyncSession) -> None:
     """C9: платить за дорогие метрики там, где нет дешёвых, — покупать пустой кейс."""
     await _load(db_session, ["empty.example.com"])
-    await collect_all(db_session, AhrefsFixture(), now=NOW)
+    report = await collect_all(db_session, CountingFixture(), now=NOW)
+    assert report.projects_skipped == 1
+    assert report.points_written == 0
+    assert report.units_spent == 0
 
     candidates = await _candidates(db_session)
 

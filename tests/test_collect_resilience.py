@@ -22,6 +22,8 @@ from ahrefs_cases.collect.ahrefs_transport import AhrefsUnavailableError
 from ahrefs_cases.collect.breaker import ConsecutiveFailureBreaker
 from ahrefs_cases.collect.endpoints import EndpointSpec
 from ahrefs_cases.collect.fixtures.provider import AhrefsFixture
+from ahrefs_cases.collect.fixtures.scenarios import ScenarioName
+from ahrefs_cases.collect.fixtures.table import ScenarioTable
 from ahrefs_cases.collect.provider import HistoryRequest, HistoryResult
 from ahrefs_cases.collect.run_journal import open_run, start_run, system_user
 from ahrefs_cases.collect.run_reaper import reap_stale_runs
@@ -51,7 +53,15 @@ class CountingFixture(AhrefsFixture):
     """Фикстура, считающая обращения: «запросов не было» доказывается числом."""
 
     def __init__(self) -> None:
-        super().__init__()
+        assignments = {
+            "empty.example.com": ScenarioName.EMPTY,
+            "d0.example.com": ScenarioName.STEADY_GROWTH,
+            "d1.example.com": ScenarioName.WEAK_GROWTH,
+            "d2.example.com": ScenarioName.DECLINE,
+            "d3.example.com": ScenarioName.SHORT_HISTORY,
+            "d4.example.com": ScenarioName.DATA_HOLE,
+        }
+        super().__init__(table=ScenarioTable(assignments=assignments))
         self.calls: list[str] = []
 
     async def fetch_history(self, spec: EndpointSpec, request: HistoryRequest) -> HistoryResult:
@@ -120,7 +130,7 @@ async def test_failure_outside_tasks_closes_the_run(
     monkeypatch.setattr("ahrefs_cases.collect.run_journal.store_history", boom)
 
     with pytest.raises(RuntimeError, match="диск кончился"):
-        await collect_all(db_session, AhrefsFixture(), now=NOW)
+        await collect_all(db_session, CountingFixture(), now=NOW)
 
     run = (await db_session.execute(select(Run))).scalars().one()
     assert run.status is RunStatus.FAILED
@@ -199,7 +209,7 @@ async def test_interrupted_run_keeps_what_it_collected(
     monkeypatch.setattr("ahrefs_cases.collect.run_journal.store_history", store_twice_then_die)
 
     with pytest.raises(RuntimeError):
-        await collect_all(db_session, AhrefsFixture(), now=NOW)
+        await collect_all(db_session, CountingFixture(), now=NOW)
 
     saved = (await db_session.execute(select(func.count()).select_from(MetricPoint))).scalar_one()
     assert saved > 0, "данные двух собранных доменов пропали — прогон стал чистой тратой"
@@ -226,7 +236,10 @@ async def test_empty_domain_is_bought_once_more_then_remembered(
     молчания о собственной ошибке.
     """
     await _load(db_session, ["empty.example.com", "d1.example.com"])
-    await collect_all(db_session, AhrefsFixture(), now=NOW)
+    initial = CountingFixture()
+    first = await collect_all(db_session, initial, now=NOW)
+    assert sorted(initial.calls) == ["d1.example.com", "empty.example.com"]
+    assert (first.projects_ok, first.projects_skipped) == (1, 1)
 
     confirming = CountingFixture()
     await collect_all(db_session, confirming, now=NOW)
@@ -243,8 +256,12 @@ async def test_empty_memory_expires(
 ) -> None:
     """Обратная сторона C17: молодой домен когда-нибудь перестаёт быть молодым."""
     await _load(db_session, ["empty.example.com"])
-    await collect_all(db_session, AhrefsFixture(), now=NOW)
-    await collect_all(db_session, AhrefsFixture(), now=NOW)  # подтверждение пустоты
+    for _ in range(2):
+        checking = CountingFixture()
+        report = await collect_all(db_session, checking, now=NOW)
+        assert checking.calls == ["empty.example.com"]
+        assert report.projects_skipped == 1
+        assert report.units_spent == 0
     monkeypatch.setattr(config.ahrefs, "empty_retry_days", 0)
 
     provider = CountingFixture()

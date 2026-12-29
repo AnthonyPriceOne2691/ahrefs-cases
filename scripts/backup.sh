@@ -64,7 +64,9 @@ mkdir -p "$PARTIAL"
 
 # Архивный формат (-Fc), а не текстовый: восстанавливается выборочно и сжат.
 STEP="дамп базы"
-$COMPOSE exec -T postgres pg_dump -U cases -d cases -Fc > "$PARTIAL/cases.dump"
+# --no-acl: права — не данные, их выдаёт migrate (src/ahrefs_cases/storage/app_role.py).
+# С ними копию не приняла бы машина, где роли приложения ещё нет.
+$COMPOSE exec -T postgres pg_dump -U cases -d cases -Fc --no-acl > "$PARTIAL/cases.dump"
 
 # Артефакты берутся из тома, а не из каталога разработчика: на сервере рядом со
 # скриптом лежит только репозиторий, а PDF живут внутри контейнера.
