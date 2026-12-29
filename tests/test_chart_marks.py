@@ -64,9 +64,13 @@ def test_short_series_marks_its_last_measured_month() -> None:
 
 def test_one_month_does_not_create_a_curve_or_mark() -> None:
     single = CaseSeries(KW_TOP10, ((_MONTHS[2], 175.0),))
-    assert curves_svg(
-        [single], period_start=_MONTHS[0], window_b=_MONTHS[2:], point_b={KW_TOP10: 175.0}
-    ) == ""
+    single_svg = curves_svg(
+        [single],
+        period_start=_MONTHS[0],
+        window_b=_MONTHS[2:],
+        point_b={KW_TOP10: 175.0},
+    )
+    assert single_svg == ""
     svg = curves_svg(
         [single, _FULL],
         period_start=_MONTHS[0],
