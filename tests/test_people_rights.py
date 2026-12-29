@@ -294,7 +294,10 @@ async def test_pack_requires_read(
     assert archive.read_bytes() == allowed.content
 
 
-async def test_old_password_after_replacement(client: AsyncClient, db_session: AsyncSession) -> None:
+async def test_old_password_after_replacement(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
     person = await _person(db_session)
     await _login(client, person)
     changed = security.hash_password(REPLACEMENT)
