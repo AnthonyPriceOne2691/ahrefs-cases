@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases.intake.accept import accept, read_upload
-from ahrefs_cases.intake.rejections import RejectReason
+from ahrefs_cases.intake.rejections import RejectReason, UnfitSourceError
 from ahrefs_cases.intake.rows import table_from_matrix
 from ahrefs_cases.intake.validate import REQUIRED_COLUMNS, validate_table
 from ahrefs_cases.storage._enums import TargetMode
@@ -139,3 +139,19 @@ def test_merged_cell_rejects_only_covered_row(column: str, field: str) -> None:
     assert error.reason.value == "merged_cell"
     assert f"Проекты!{column}3" in error.detail
     assert "объединённая ячейка, разъедините" in error.detail
+
+
+async def test_empty_sheet_refuses_file_before_write(db_session: AsyncSession) -> None:
+    book = Workbook(write_only=True)
+    book.create_sheet("Пустой лист")
+    output = BytesIO()
+    book.save(output)
+    book.close()
+
+    table = read_upload("empty.xlsx", output.getvalue())
+    assert not table.columns
+    assert not table.rows
+    with pytest.raises(UnfitSourceError, match="нет ни одной строки"):
+        await accept(db_session, table)
+
+    assert (await db_session.scalars(select(Project))).all() == []
