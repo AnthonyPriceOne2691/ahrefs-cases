@@ -46,6 +46,7 @@ from ahrefs_cases.classify.windows import point_windows
 from ahrefs_cases.collect.budget import live_runs
 from ahrefs_cases.collect.factory import build_provider
 from ahrefs_cases.collect.plan import build_case_plan, build_stage1_plan, build_stage2_plan
+from ahrefs_cases.collect.quota import QuotaVerdict
 from ahrefs_cases.collect.run_journal import (
     CASES,
     CYCLE,
@@ -127,6 +128,11 @@ async def start_cycle(
             detail="проектов этого списка в базе нет — загрузите список заново",
         )
     if not estimate.may_start:
+        if estimate.verdict == QuotaVerdict.UNKNOWN:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Остаток квоты Ahrefs неизвестен. Проверьте доступ к API и повторите запуск.",
+            )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"на весь цикл не хватает units: нужно до {estimate.units_estimated}, "
