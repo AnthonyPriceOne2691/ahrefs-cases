@@ -37,8 +37,11 @@ def calendar_axis(first: date, last: date, step: int) -> list[date]:
     ]
 
 
-def label_step(count: int, room_width: float) -> int:
+def label_step(count: int, room_width: float, *, period_months: int | None = None) -> int:
     """Через сколько календарных делений подписывать ось.
+
+    На шкале с пропусками period_months задаёт размер деления. Подписи идут
+    через месяц, квартал или год. Непрерывные ряды сохраняют прежнюю раскладку.
 
     Прежде шаг считался как «примерно пять подписей на ось»
     (`round(len(months) / 4)`), и на восемнадцати месяцах выходил каждый
@@ -50,6 +53,12 @@ def label_step(count: int, room_width: float) -> int:
     на трёх годах — полугодие.
     """
     room = max(1, int(room_width // LABEL_WIDTH))
+    if period_months is not None:
+        if count <= room:
+            return 1
+        if period_months == 1 and count <= 3 * room:
+            return 3
+        return 12 // period_months
     for step in _NICE_STEPS:
         if -(-count // step) <= room:
             return step
@@ -72,7 +81,9 @@ def month_ticks(xs: Sequence[float], step: int, *, base: float) -> str:
     )
 
 
-def month_labels(months: Sequence[date], xs: Sequence[float], *, baseline: float) -> str:
+def month_labels(
+    months: Sequence[date], xs: Sequence[float], *, baseline: float, step: int | None = None
+) -> str:
     """Подписи оси. Последний месяц подписан ВСЕГДА.
 
     Без него ось обрывалась молча: конец кривой подписан значением (83 184), а
@@ -83,7 +94,7 @@ def month_labels(months: Sequence[date], xs: Sequence[float], *, baseline: float
     if not months:
         return ""
     at = dict(zip(months, xs, strict=True))
-    step = label_step(len(months), xs[-1] - xs[0] if len(xs) > 1 else LABEL_WIDTH)
+    step = step or label_step(len(months), xs[-1] - xs[0] if len(xs) > 1 else LABEL_WIDTH)
     shown = [month for index, month in enumerate(months) if index % step == 0]
     last = months[-1]
     if shown and shown[-1] != last:

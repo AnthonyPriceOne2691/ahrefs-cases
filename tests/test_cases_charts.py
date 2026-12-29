@@ -194,6 +194,50 @@ def test_calendar_axis_keeps_empty_period_across_years(
     assert re.findall(r"[ML]([\d.]+),", stroke.attrib["d"]) == ["62.0", "259.3", "358.0"]
 
 
+@pytest.mark.parametrize(
+    ("count", "grouping", "expected"),
+    [
+        (13, Grouping.MONTH, ["01.25", "04.25", "07.25", "10.25", "01.26"]),
+        (37, Grouping.MONTH, ["01.25", "01.26", "01.27", "01.28"]),
+        (37, Grouping.QUARTER, ["01.25", "01.26", "01.27", "01.28"]),
+    ],
+)
+def test_sparse_axis_uses_calendar_label_intervals(
+    count: int, grouping: Grouping, expected: list[str]
+) -> None:
+    """Пропуск на длинной шкале сохраняет календарный шаг подписей и рисок."""
+    months = _months(count)
+    if grouping is Grouping.QUARTER:
+        del months[3:6]
+    else:
+        del months[2]
+    item = _series("org_traffic", [100.0] * len(months), months)
+    (block,) = curve_blocks([item], period_start=months[0], grouping=grouping)
+    root = ElementTree.fromstring(block["svg"])
+    labels = [node for node in root.findall("{*}text") if node.get("font-size") == "7.5"]
+    assert [node.text for node in labels] == expected
+    ticks = [node for node in root.findall("{*}line") if node.get("opacity") == "0.7"]
+    assert len(ticks) == (13 if grouping is Grouping.QUARTER else count)
+    major = [node.attrib["x1"] for node in ticks if node.get("stroke-width") == "0.9"]
+    assert major == [node.attrib["x"] for node in labels]
+    assert not _collisions(block["svg"])
+
+
+def test_dense_axis_keeps_previous_two_month_label_interval() -> None:
+    months = _months(13)
+    item = _series("org_traffic", [100.0] * len(months), months)
+    svg = curves_svg([item], period_start=months[0])
+    assert [box.body for box in _boxes(svg) if box.size == 7.5] == [
+        "01.25",
+        "03.25",
+        "05.25",
+        "07.25",
+        "09.25",
+        "11.25",
+        "01.26",
+    ]
+
+
 def test_calendar_axis_preserves_dense_series_geometry() -> None:
     months = _months(4, date(2024, 11, 1))
     item = _series("org_traffic", [0.0, 10.0, 20.0, 10.0], months)

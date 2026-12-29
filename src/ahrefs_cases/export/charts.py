@@ -162,9 +162,10 @@ def curves_svg(
     obstacles = [*_axis_marks(top), *(hint for hint in (start_hint, end_hint) if hint)]
     parts.append(spread(marks, obstacles, field=_FIELD))
     xs = list(at.values())
-    room = _WIDTH - _LEFT - _RIGHT
-    parts.append(month_ticks(xs, label_step(len(months), room), base=_HEIGHT - _BOTTOM))
-    parts.append(month_labels(months, xs, baseline=_HEIGHT - _BOTTOM + 13))
+    unit = grouping.months if len(measured) < len(months) else None
+    step = label_step(len(months), _FIELD_WIDTH, period_months=unit)
+    parts.append(month_ticks(xs, step, base=_HEIGHT - _BOTTOM))
+    parts.append(month_labels(months, xs, baseline=_HEIGHT - _BOTTOM + 13, step=step))
     if len(drawable) > 1:
         parts.append(_legend(drawable))
 
