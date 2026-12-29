@@ -39,20 +39,17 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, cast
 
 from redis import Redis
 from redis.exceptions import RedisError
 from rq import Worker
 from rq.exceptions import NoSuchJobError
 from rq.job import Job, JobStatus
-from sqlalchemy import select, update
-from sqlalchemy.engine import CursorResult
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases import config
-from ahrefs_cases.collect.budget import run_spend
-from ahrefs_cases.collect.run_reaper import reap_stale_runs
+from ahrefs_cases.collect.run_reaper import close_interrupted_run, reap_stale_runs
 from ahrefs_cases.logs import setup_logging
 from ahrefs_cases.storage import RunStatus
 from ahrefs_cases.storage.models.run import Run
@@ -169,21 +166,9 @@ async def close_orphans(
         verdict, why = ask(str(key))
         if verdict is not Liveness.DEAD:
             continue
-        result = await session.execute(
-            update(Run)
-            .where(
-                Run.id == run_id,
-                Run.status == status,
-                Run.params_snapshot["job"].astext == str(key),
-            )
-            .values(
-                status=RunStatus.FAILED,
-                finished_at=now,
-                error=f"{why}. {TAIL}",
-                units_actual=await run_spend(session, run_id),
-            )
-        )
-        if (cast("CursorResult[Any]", result).rowcount or 0) > 0:
+        if await close_interrupted_run(
+            session, run_id, status, now, f"{why}. {TAIL}", job_key=str(key)
+        ):
             closed.append(run_id)
     return closed
 

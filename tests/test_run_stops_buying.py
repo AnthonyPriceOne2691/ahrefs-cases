@@ -2,33 +2,39 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from tests import test_run_one_hand
+from tests.test_collect_resilience import CountingFixture
 
 from ahrefs_cases import config
 from ahrefs_cases.collect import execute, runner
 from ahrefs_cases.collect.budget import reserved_units, run_spend
 from ahrefs_cases.collect.endpoints import EndpointSpec
+from ahrefs_cases.collect.fetch import TaskOutcome
 from ahrefs_cases.collect.fixtures.provider import AhrefsFixture
 from ahrefs_cases.collect.fixtures.scenarios import ScenarioName
 from ahrefs_cases.collect.fixtures.table import ScenarioTable
+from ahrefs_cases.collect.plan import CollectTask, build_stage1_plan
 from ahrefs_cases.collect.provider import HistoryRequest, HistoryResult
 from ahrefs_cases.collect.quota import FixtureQuota
-from ahrefs_cases.collect.run_journal import STAGE1, STAGE2, open_run, system_user
+from ahrefs_cases.collect.run_journal import STAGE1, STAGE2, open_run, start_run, system_user
 from ahrefs_cases.collect.run_reaper import reap_stale_runs
 from ahrefs_cases.collect.scheme import PointWindows
 from ahrefs_cases.intake.accept import accept
 from ahrefs_cases.intake.csv_source import parse_csv_text
-from ahrefs_cases.storage._enums import RunStatus
+from ahrefs_cases.storage._enums import LedgerKind, MetricSource, RunItemOutcome, RunStatus
 from ahrefs_cases.storage.models.metric_point import MetricPoint
 from ahrefs_cases.storage.models.project import Project
-from ahrefs_cases.storage.models.run import Run
-from ahrefs_cases.workers import jobs
+from ahrefs_cases.storage.models.run import Run, RunItem
+from ahrefs_cases.storage.models.units_ledger import UnitsLedger
+from ahrefs_cases.workers import jobs, reaper
 
 _COLUMNS = (
     "domain,period_start,period_end,niche,geo,service_type,"
@@ -290,6 +296,146 @@ async def test_stop_during_first_request_blocks_waiting_tasks(
         assert await reserved_units(session) == 0
         stored = select(Project.domain).join(MetricPoint).distinct()
         assert list(await session.scalars(stored)) == provider.calls
+
+
+# Здесь нужны настоящие коммиты между двумя подключениями PostgreSQL.
+pair = test_run_one_hand.pair
+PendingAnswer = tuple[AsyncSession, AsyncSession, Run, CollectTask]
+
+
+class WorkerStopped(BaseException):
+    """Обрыв исполнителя после чекпойнта, до финализации прогона."""
+
+
+@pytest.fixture(params=[False, True], ids=["age", "queue"])
+async def pending_answer(
+    pair: tuple[AsyncSession, AsyncSession, int, int], request: pytest.FixtureRequest
+) -> PendingAnswer:
+    writer, observer, run_id, project_id = pair
+    run = await writer.get(Run, run_id)
+    project = await writer.get(Project, project_id)
+    assert run is not None and project is not None
+    if request.param:
+        run.params_snapshot = {**run.params_snapshot, "job": f"late-{run_id}"}
+    plan = await build_stage1_plan(
+        writer, [project], source=MetricSource.FIXTURE, now=date(2026, 7, 1)
+    )
+    (task,) = plan.tasks
+    await start_run(writer, run)
+    old = datetime.now(UTC) - timedelta(seconds=max(config.ahrefs.run_stale_sec, 60) + 120)
+    run.created_at = old
+    run.started_at = old
+    # Предыдущее списание должно сохраниться вместе с поздним ответом.
+    writer.add(UnitsLedger(run_id=run_id, kind=LedgerKind.SPENT, units_actual=17))
+    await writer.commit()
+    return writer, observer, run, task
+
+
+async def _reap_pending(observer: AsyncSession, run: Run) -> Run:
+    moment = datetime.now(UTC)
+    key = run.params_snapshot.get("job")
+
+    def ask(candidate: str) -> tuple[reaper.Liveness, str]:
+        if candidate == key:
+            return reaper.Liveness.DEAD, "синтетический обрыв воркера"
+        return reaper.Liveness.UNKNOWN, ""
+
+    if key:
+        closed = await reaper.close_orphans(observer, ask, moment)
+    else:
+        closed = await reap_stale_runs(observer, now=moment)
+    assert closed == [run.id]
+    await observer.commit()
+    saved = await observer.get(Run, run.id, populate_existing=True)
+    assert saved is not None and saved.status is RunStatus.FAILED
+    assert saved.finished_at == moment
+    assert saved.error
+    return saved
+
+
+@pytest.mark.parametrize("paid_error", [False, True], ids=["answer", "paid-error"])
+async def test_late_charge_survives_worker_loss_before_finalization(
+    pending_answer: PendingAnswer, monkeypatch: pytest.MonkeyPatch, paid_error: bool
+) -> None:
+    writer, observer, run, task = pending_answer
+    provider = CountingFixture()
+    store = execute.store_outcome
+    commit = writer.commit
+    before: list[tuple[str, datetime, int]] = []
+
+    async def store_late(session: AsyncSession, current: Run, item: TaskOutcome) -> int:
+        assert item.result is not None and item.result.units_actual > 0
+        closed = await _reap_pending(observer, current)
+        assert closed.units_actual == 17
+        assert closed.finished_at is not None
+        assert current.status is RunStatus.RUNNING
+        before.append((closed.error, closed.finished_at, item.result.units_actual))
+        if paid_error:
+            item = TaskOutcome(
+                task=item.task,
+                outcome=RunItemOutcome.FAILED,
+                reason="ошибка разбора позднего оплаченного ответа",
+                failed_charge=item.result,
+            )
+        return await store(session, current, item)
+
+    async def stop_after_commit() -> None:
+        await commit()
+        raise WorkerStopped
+
+    with monkeypatch.context() as patch:
+        patch.setattr(execute, "store_outcome", store_late)
+        patch.setattr(writer, "commit", stop_after_commit)
+        async with asyncio.timeout(15):
+            with pytest.raises(WorkerStopped):
+                await execute.execute_tasks(writer, provider, run, [task])
+
+    assert provider.calls == [task.domain]
+    (previous,) = before
+    reason, moment, charge = previous
+    saved = await observer.get(Run, run.id, populate_existing=True)
+    assert saved is not None and saved.status is RunStatus.FAILED
+    assert (saved.error, saved.finished_at) == (reason, moment)
+    spent = select(UnitsLedger.units_actual).where(
+        UnitsLedger.run_id == run.id, UnitsLedger.kind == LedgerKind.SPENT
+    )
+    assert list(await observer.scalars(spent.order_by(UnitsLedger.id))) == [17, charge]
+    assert saved.units_actual == await run_spend(observer, run.id) == 17 + charge
+    items = select(RunItem).where(RunItem.run_id == run.id)
+    recorded = (await observer.scalars(items)).one()
+    assert recorded.units_actual == charge
+    assert recorded.outcome is (RunItemOutcome.FAILED if paid_error else RunItemOutcome.OK)
+
+
+async def test_reaper_waits_for_uncommitted_charge(pending_answer: PendingAnswer) -> None:
+    writer, observer, run, task = pending_answer
+    writer_pid = await writer.scalar(select(func.pg_backend_pid()))
+    observer_pid = await observer.scalar(select(func.pg_backend_pid()))
+    assert writer_pid != observer_pid
+    item = await execute.fetch_one(CountingFixture(), task)
+    assert item.result is not None and item.result.units_actual > 0
+    await execute.store_outcome(writer, run, item)
+    await writer.flush()
+    assert await run_spend(observer, run.id) == 17
+    closing = asyncio.create_task(_reap_pending(observer, run))
+    try:
+        async with asyncio.timeout(15):
+            # Коммит разрешён только после подтверждения ожидания в PostgreSQL.
+            while True:
+                blockers = await writer.scalar(select(func.pg_blocking_pids(observer_pid)))
+                if writer_pid in blockers:
+                    break
+                if closing.done():
+                    await closing
+                    pytest.fail("Сторож закрыл прогон до фиксации оплаченного ответа")
+            await writer.commit()
+            saved = await closing
+        assert saved.units_actual == await run_spend(observer, run.id)
+        assert saved.units_actual == 17 + item.result.units_actual
+    finally:
+        if not closing.done():
+            closing.cancel()
+        await asyncio.gather(closing, return_exceptions=True)
 
 
 async def test_storage_failure_stops_new_purchases(

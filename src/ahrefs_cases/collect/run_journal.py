@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases import config
 from ahrefs_cases.collect.bought import remember, tail_reached
-from ahrefs_cases.collect.budget import key_fingerprint, record_spend
+from ahrefs_cases.collect.budget import key_fingerprint, record_spend, run_spend
 from ahrefs_cases.collect.fetch import TaskOutcome
 from ahrefs_cases.collect.purchases import record_failed_charge
 from ahrefs_cases.collect.series import store_history
@@ -392,6 +392,12 @@ async def store_outcome(session: AsyncSession, run: Run, item: TaskOutcome) -> i
     сюда не приходят — они не запросы, и памяти не пишут.
     """
     points = 0
+    charge = item.result or item.failed_charge
+    if charge is not None:
+        # Ответ уже получен. Блокировку держим только на время его записи.
+        # В памяти исполнителя может остаться running после коммита сторожа.
+        locked = select(Run).where(Run.id == run.id).with_for_update()
+        run = (await session.scalars(locked.execution_options(populate_existing=True))).one()
     if item.result is not None:
         points = await store_history(
             session, item.task.project_id, item.result, country=item.task.request.country
@@ -399,7 +405,11 @@ async def store_outcome(session: AsyncSession, run: Run, item: TaskOutcome) -> i
         await record_spend(session, run.id, item.result)
     elif item.failed_charge is not None:
         await record_failed_charge(session, run.id, item.failed_charge)
-    charge = item.result or item.failed_charge
+    if charge is not None and run.status not in ACTIVE_STATUSES:
+        # До общей финализации исполнитель может не дожить. Списание и итог
+        # закрытой строки должны стать видны одним коммитом.
+        await session.flush()
+        run.units_actual = await run_spend(session, run.id)
     await add_item(
         session,
         run,
