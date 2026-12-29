@@ -11,19 +11,22 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from tests.settled import SETTLED
 
 from ahrefs_cases.api.routers.projects import project_card
-from ahrefs_cases.cases.model import CaseData, Change, Period
+from ahrefs_cases.cases import builder
+from ahrefs_cases.cases.model import CaseData, CaseOutcome, Change, Period
 from ahrefs_cases.cases.narrative import compose
 from ahrefs_cases.classify.deltas import Delta
 from ahrefs_cases.classify.rulesets import seed_thresholds
 from ahrefs_cases.classify.series import bought_countries
+from ahrefs_cases.classify.thresholds import Windows
 from ahrefs_cases.collect.cache import share_twin_points
 from ahrefs_cases.collect.fixtures.provider import AhrefsFixture
 from ahrefs_cases.collect.quota import FixtureQuota
@@ -37,6 +40,8 @@ from ahrefs_cases.storage._enums import Group, Metric, MetricSource
 from ahrefs_cases.storage.geo import rows_note
 from ahrefs_cases.storage.models.metric_point import MetricPoint
 from ahrefs_cases.storage.models.project import Project
+from ahrefs_cases.storage.models.verdict import Verdict
+from ahrefs_cases.storage.session import get_sessionmaker
 
 COLUMNS = (
     "domain,period_start,period_end,niche,geo,service_type,"
@@ -246,6 +251,104 @@ def test_sheet_and_case_text_carry_the_note() -> None:
     assert NOTE in text
     assert "по первой из них" not in text
     assert "по первой из них" in compose(replace(case, geo_note=None))
+
+
+def _traffic_verdict(project_id: int, end_value: float) -> Verdict:
+    def point(month: int, value: float) -> dict[str, object]:
+        return {
+            "at": date(2025, month, 1).isoformat(),
+            "months_used": 1,
+            "values": {"org_traffic": value},
+            "derived": {},
+        }
+
+    return Verdict(
+        project_id=project_id,
+        ruleset_id=1,
+        group=Group.GOOD,
+        score=0.0,
+        reasons={},
+        point_a=point(1, 1000.0),
+        point_b=point(12, end_value),
+        source=MetricSource.FIXTURE,
+    )
+
+
+async def test_case_keeps_country_of_rows_during_refresh(
+    migrated_db: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Обновление после чтения ряда не меняет страну уже прочитанных чисел."""
+    factory = get_sessionmaker()
+    domain = f"country-{uuid4().hex}.example.com"
+    source = MetricSource.FIXTURE
+    async with factory.begin() as setup:
+        await _intake(setup, tmp_path, (domain, "DE"))
+        project = await _project(setup, domain)
+        project.period_end = date(2025, 12, 1)
+        project_id = project.id
+        for month, value in ((1, 1000.0), (12, 2000.0)):
+            setup.add(
+                MetricPoint(
+                    project_id=project_id,
+                    metric=Metric.ORG_TRAFFIC,
+                    point_date=date(2025, month, 1),
+                    value=value,
+                    source=source,
+                    country="US",
+                )
+            )
+
+    original = builder.next_campaign_start
+    refreshed = False
+
+    async def refresh_after_read(session: AsyncSession, current: Project) -> date | None:
+        nonlocal refreshed
+        if not refreshed:
+            async with factory.begin() as writer:
+                await writer.execute(
+                    update(MetricPoint)
+                    .where(MetricPoint.project_id == project_id, MetricPoint.source == source)
+                    .values(country="DE")
+                )
+                await writer.execute(
+                    update(MetricPoint)
+                    .where(
+                        MetricPoint.project_id == project_id,
+                        MetricPoint.source == source,
+                        MetricPoint.point_date == date(2025, 12, 1),
+                    )
+                    .values(value=3000.0)
+                )
+            refreshed = True
+        return await original(session, current)
+
+    try:
+        monkeypatch.setattr(builder, "next_campaign_start", refresh_after_read)
+        async with factory() as reader:
+            current = await _project(reader, domain)
+            for end_value, expected_note in ((2000.0, NOTE), (3000.0, None)):
+                attempt = await builder._attempt(
+                    reader,
+                    current,
+                    _traffic_verdict(project_id, end_value),
+                    "2026-09-A",
+                    source=source,
+                    windows=Windows(),
+                )
+                assert refreshed
+                assert attempt.outcome is CaseOutcome.BUILT, attempt.detail
+                assert attempt.case is not None
+                assert attempt.case.geo_note == expected_note
+                traffic = attempt.case.change(Metric.ORG_TRAFFIC.value)
+                assert traffic is not None
+                assert traffic.after == end_value
+                assert attempt.case.series[0].points[-1] == (date(2025, 12, 1), end_value)
+                assert await _countries(reader, current) == ("DE",)
+    finally:
+        async with factory.begin() as cleanup:
+            await cleanup.execute(
+                delete(Project).where(Project.id == project_id, Project.domain == domain)
+            )
 
 
 async def test_refresh_rewrites_the_country(db_session: AsyncSession, tmp_path: Path) -> None:

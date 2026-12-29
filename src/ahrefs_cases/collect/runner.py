@@ -14,11 +14,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
 from typing import TypedDict, Unpack
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,6 +42,7 @@ from ahrefs_cases.collect.plan import (
 from ahrefs_cases.collect.provider import AhrefsProvider
 from ahrefs_cases.collect.quota import QuotaSource, preflight
 from ahrefs_cases.collect.run_journal import (
+    ACTIVE_STATUSES,
     CASE_DATA,
     STAGE1,
     STAGE2,
@@ -56,26 +58,22 @@ from ahrefs_cases.collect.run_journal import (
 from ahrefs_cases.collect.run_reaper import reap_stale_runs
 from ahrefs_cases.collect.run_report import RunReport
 from ahrefs_cases.collect.scheme import PointWindows
-from ahrefs_cases.storage._enums import RunItemOutcome
+from ahrefs_cases.storage._enums import RunItemOutcome, RunStatus
 from ahrefs_cases.storage.models.project import Project
-from ahrefs_cases.storage.models.run import Run
+from ahrefs_cases.storage.models.run import Run, RunItem
 
 logger = logging.getLogger(__name__)
+
+claimed_runs: ContextVar[set[int] | None] = ContextVar("claimed_runs", default=None)
+"""Прогоны, старт которых зафиксировала текущая доставка задания."""
 
 
 @dataclass(frozen=True, slots=True)
 class RunOptions:
-    """Параметры прогона: что уточняет вызывающий, а не конфиг.
+    """Параметры прогона передаёт вызывающий.
 
-    Одним объектом, а не пятью аргументами: у `_execute_run` их стало девять, и
-    гейт сложности остановил поставку — справедливо. Девять позиций в сигнатуре
-    читаются только по имени, и первая же перепутанная пара (`refresh`/`stage`)
-    была бы тихой: типы у них разные, а вот `now`/`windows` уже нет.
-
-    `now` параметром, потому что от него зависит граница закрытого месяца, и
-    тест не должен подкручивать системные часы. `windows` — окна точек из
-    активной версии порогов: контракт `layers` запрещает `collect` знать про
-    `classify`, поэтому их передаёт тот, кто читает пороги.
+    `now` задаёт границу закрытого месяца. Окна `windows` передаёт слой,
+    который читает активные пороги классификации.
     """
 
     now: date | None = None
@@ -132,6 +130,9 @@ async def collect_projects(
     # процесса (а его резерв обязан быть виден чужой смете), ни для реапера.
     await session.commit()
 
+    claims = claimed_runs.get()
+    if claims is None:
+        claims = set()
     try:
         return await _execute_run(
             session,
@@ -139,6 +140,7 @@ async def collect_projects(
             run,
             projects,
             RunOptions(now=now, refresh=refresh, quota=quota, windows=windows),
+            claims,
         )
     except Exception as exc:
         # Широко и с логом: любая ошибка вне задач (база, запись, финализация)
@@ -146,8 +148,36 @@ async def collect_projects(
         # `running` и её резерв — в чужой смете. Исключение после этого летит
         # дальше: проглотить его значило бы соврать вызывающему успехом.
         logger.exception("collect_run_crashed", extra={"run_id": run.id})
-        await _fail_run(session, run, exc)
+        await _fail_run(session, run, exc, owned=run.id in claims)
         raise
+
+
+class DuplicateRunReport(RunReport):
+    """Повторная доставка. Исполнитель не получил права завершать прогон."""
+
+
+def _duplicate_report(run: Run) -> DuplicateRunReport:
+    logger.warning(
+        "collect_run_duplicate",
+        extra={"run_id": run.id, "status": run.status.value},
+    )
+    return DuplicateRunReport(
+        run_id=run.id,
+        status=run.status.value,
+        projects_total=run.projects_total,
+        projects_ok=run.projects_ok,
+        projects_skipped=0,
+        projects_failed=run.projects_failed,
+        projects_aborted=0,
+        units_estimated=run.units_estimated,
+        error=run.error,
+    )
+
+
+async def _still_active(session: AsyncSession, run: Run) -> bool:
+    """Перечитать строку под блокировкой до ближайшей записи статуса."""
+    current = await session.get(Run, run.id, populate_existing=True, with_for_update=True)
+    return current is not None and current.status in ACTIVE_STATUSES
 
 
 async def _execute_run(
@@ -156,8 +186,15 @@ async def _execute_run(
     run: Run,
     projects: Sequence[Project],
     options: RunOptions,
+    claims: set[int],
 ) -> RunReport:
     """Тело прогона. Вынесено, чтобы перехват выше читался одной страницей."""
+    # Быстрый отказ до переноса точек и проверки квоты. Окончательное решение
+    # принимается под блокировкой после расчёта сметы.
+    current = await session.get(Run, run.id, populate_existing=True)
+    if current is None or current.status is not RunStatus.QUEUED:
+        await session.commit()
+        return _duplicate_report(run)
     build = _PLAN_BUILDERS[options.stage]
     today = options.now or date.today()  # noqa: DTZ011 — календарная граница месяца
     # До плана, а не после: перенос отдаёт проекту месяцы, уже купленные другой
@@ -187,12 +224,18 @@ async def _execute_run(
         reserved=await reserved_units(session),
         uncounted=await uncounted_spend(session),
     )
-    if not state.may_start:
-        # Отказ до первого запроса — единственное место, где он что-то стоит.
-        # Проверка по ходу нашла бы нехватку, когда часть units уже потрачена.
-        await reject_run(session, run, state.reason)
+    # Две доставки могут одновременно пройти preflight. Блокировка строки
+    # сохраняется до фиксации старта вместе с единственным резервом.
+    current = await session.get(Run, run.id, populate_existing=True, with_for_update=True)
+    if current is None or current.status is not RunStatus.QUEUED:
         await session.commit()
+        return _duplicate_report(run)
+    if options.stage == 2:
+        run.projects_total = len(projects)
+    if not state.may_start:
+        await reject_run(session, run, state.reason)
         logger.warning("collect_run_rejected", extra={"run_id": run.id, "reason": state.reason})
+        await session.commit()
         return RunReport(
             run_id=run.id,
             status=run.status.value,
@@ -204,7 +247,7 @@ async def _execute_run(
             points_written=0,
             units_spent=0,
             units_estimated=estimate,
-            error=state.reason,
+            error=run.error,
         )
 
     # Смета пишется в саму строку прогона, а не только в резерв: журнал
@@ -215,6 +258,7 @@ async def _execute_run(
     await reserve(session, run.id, estimate)
     await start_run(session, run)
     await session.commit()
+    claims.add(run.id)
 
     for skipped in plan.cached:
         await record_cached(session, run.id, skipped.spec.name, skipped.domain)
@@ -238,8 +282,6 @@ async def _execute_run(
     await session.commit()
 
     points = await execute_tasks(session, engine, run, plan.tasks)
-    await finish_run(session, run)
-    await session.commit()
 
     # После сбора — второй перенос: кампания, чьи месяцы купила соседняя, свои
     # ряды получает только теперь. Без него экономия превращалась бы в дыру:
@@ -251,6 +293,19 @@ async def _execute_run(
         windows=options.windows or PointWindows(),
         today=today,
     )
+    # Купленные точки уже сохранены в execute_tasks. Перенос и итог видны
+    # одновременно. При обрыве до коммита прогон остаётся доступен реаперу.
+    requests = len(plan.tasks)
+    if await _still_active(session, run):
+        await finish_run(session, run)
+    else:
+        # Ответы уже отправленных запросов сохраняются и после остановки.
+        # Причина, время завершения и статус остаются у закрывшего прогон.
+        run.units_actual = await run_spend(session, run.id)
+        completed = select(func.count()).where(RunItem.run_id == run.id)
+        requests = int((await session.execute(completed)).scalar_one())
+        requests -= len(plan.cached) + len(plan.not_started)
+        requests -= await count_outcome(session, run.id, RunItemOutcome.SKIPPED_ABORTED)
     await session.commit()
 
     return RunReport(
@@ -268,19 +323,15 @@ async def _execute_run(
         points_written=points,
         units_spent=await run_spend(session, run.id),
         units_estimated=estimate,
-        requests_made=len(plan.tasks),
+        requests_made=requests,
+        error=run.error,
         requests_saved=await run_saved(session, run.id),
         points_shared=shared + spread,
     )
 
 
 class StageArgs(TypedDict, total=False):
-    """Что уточняет вызывающий у шага 2 и ступени кейса — одно на обе.
-
-    Отдельным словарём, а не повтором в двух сигнатурах: две копии одних и тех
-    же четырёх параметров разошлись бы при первой правке, и гейт копипаста это
-    справедливо ловит (24.09.2026).
-    """
+    """Общие параметры шага 2 и сбора данных под кейс."""
 
     now: date | None
     refresh: bool
@@ -342,15 +393,9 @@ async def _run_by_ids(
     started_by: int | None = None,
     job_key: str = "",
 ) -> RunReport:
-    """Прогон по списку id: открыть, выполнить, не потерять статус при ошибке.
+    """Общий запуск шага 2 и сбора данных под кейс по списку проектов.
 
-    Общее тело шага 2 и ступени кейса. Порознь они отличались только номером
-    ступени, и гейт копипаста поймал это на второй же ступени — справедливо:
-    две копии открытия прогона разошлись бы при первой правке реапера.
-
-    Открытый снаружи `run` продолжается, а не дублируется: иначе нажатие
-    кнопки оставляло бы в журнале две строки — пустую от человека и полную от
-    системного пользователя.
+    Переданный API прогон сохраняет исходного автора и одну строку журнала.
     """
     engine = provider or build_provider()
     await reap_stale_runs(session)
@@ -365,15 +410,16 @@ async def _run_by_ids(
         run = await open_run(
             session, started_by=author, projects_total=len(projects), stage=stage, job_key=job_key
         )
-    else:
-        run.projects_total = len(projects)
     await session.commit()
 
+    claims = claimed_runs.get()
+    if claims is None:
+        claims = set()
     try:
-        return await _execute_run(session, engine, run, projects, options)
+        return await _execute_run(session, engine, run, projects, options, claims)
     except Exception as exc:
         logger.exception("collect_run_crashed", extra={"run_id": run.id, "stage": options.stage})
-        await _fail_run(session, run, exc)
+        await _fail_run(session, run, exc, owned=run.id in claims)
         raise
 
 
@@ -420,18 +466,22 @@ async def collect_all(
     )
 
 
-async def _fail_run(session: AsyncSession, run: Run, exc: Exception) -> None:
+async def _fail_run(session: AsyncSession, run: Run, exc: Exception, *, owned: bool) -> None:
     """Закрыть прогон как упавший, не потеряв причину.
 
     Откат обязателен: сессия после ошибки в транзакции не примет ни одной
     записи, и попытка сохранить статус упала бы второй ошибкой, затерев первую.
     Уже собранное при этом не теряется — оно зафиксировано чекпойнтами.
     """
+    run_id = run.id
     try:
         await session.rollback()
-        await finish_run(session, run, error=failure_reason(exc))
+        # Откат сбрасывает загруженные атрибуты даже при expire_on_commit=False.
+        await session.refresh(run)
+        if await _still_active(session, run) and (owned or run.status is RunStatus.QUEUED):
+            await finish_run(session, run, error=failure_reason(exc))
         await session.commit()
     except SQLAlchemyError:
         # База недоступна совсем: статус сохранить нечем. Прогон останется в
         # `running` и его подметёт реапер — ради этого случая он и написан.
-        logger.exception("collect_run_status_not_saved", extra={"run_id": run.id})
+        logger.exception("collect_run_status_not_saved", extra={"run_id": run_id})

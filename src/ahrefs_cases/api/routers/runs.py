@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases import config
 from ahrefs_cases.api.deps import SessionDep, UserDep, require_right
+from ahrefs_cases.api.routers.cases import pack_warning
 from ahrefs_cases.api.run_estimates import cycle_estimate, estimate_view
 from ahrefs_cases.api.run_rows import hide_cycle_steps, journal_context, run_row
 from ahrefs_cases.api.schemas import (
@@ -45,6 +46,7 @@ from ahrefs_cases.classify.windows import point_windows
 from ahrefs_cases.collect.budget import live_runs
 from ahrefs_cases.collect.factory import build_provider
 from ahrefs_cases.collect.plan import build_case_plan, build_stage1_plan, build_stage2_plan
+from ahrefs_cases.collect.quota import QuotaVerdict
 from ahrefs_cases.collect.run_journal import (
     CASES,
     CYCLE,
@@ -58,7 +60,7 @@ from ahrefs_cases.collect.run_journal import (
 )
 from ahrefs_cases.collect.run_journal import fates as run_fates
 from ahrefs_cases.export.archive import run_pack_path
-from ahrefs_cases.export.removal import holds_deleted_case
+from ahrefs_cases.export.removal import check_pack
 from ahrefs_cases.intake.normalize import to_unicode
 from ahrefs_cases.storage.models.project import Project
 from ahrefs_cases.storage.models.run import Run
@@ -126,6 +128,11 @@ async def start_cycle(
             detail="проектов этого списка в базе нет — загрузите список заново",
         )
     if not estimate.may_start:
+        if estimate.verdict == QuotaVerdict.UNKNOWN:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Остаток квоты Ahrefs неизвестен. Проверьте доступ к API и повторите запуск.",
+            )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"на весь цикл не хватает units: нужно до {estimate.units_estimated}, "
@@ -392,8 +399,9 @@ async def download_run_pack(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"файла пачки прогона {run_id} на диске нет",
         )
-    if await holds_deleted_case(session, path):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=RUN_PACK_OF_DELETED)
+    warning = pack_warning(await check_pack(session, path), RUN_PACK_OF_DELETED)
+    if warning is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=warning)
     return FileResponse(path, filename=path.name, media_type="application/zip")
 
 

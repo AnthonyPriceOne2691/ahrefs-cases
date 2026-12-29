@@ -13,8 +13,11 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime
+from email.message import Message
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import unquote
+from zipfile import ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,6 +25,7 @@ from tests.owned_rows import active_versions, delete_owned, make_active, restore
 
 from ahrefs_cases.api import security
 from ahrefs_cases.api.main import app
+from ahrefs_cases.cases.store import checksum
 from ahrefs_cases.storage import Group, Metric, MetricSource, UserGroup
 from ahrefs_cases.storage.models.case import Case, CaseArtifact
 from ahrefs_cases.storage.models.metric_point import MetricPoint
@@ -32,6 +36,15 @@ from ahrefs_cases.storage.models.verdict import Verdict
 PASSWORD = "очень-длинный-пароль"
 EMAIL = "reader@test.local"
 DOMAINS = ("alpha.example", "beta.example")
+_PDF_NAME = "alpha.example — Кейс.pdf"
+_PDF_CONTENT = "%PDF-1.7\nтест\n%%EOF".encode()
+
+
+def _download_name(disposition: str) -> str | None:
+    message = Message()
+    message["Content-Disposition"] = disposition
+    assert message.get_content_disposition() == "attachment"
+    return message.get_filename()
 
 
 @pytest.fixture(scope="module")
@@ -111,8 +124,9 @@ def seeded(
     was_active = _remember_stand(writer)
     _cleanup(writer)
     ids: dict[str, int] = {}
-    artifact_path = tmp_path / "alpha.example — Кейс.pdf"
-    artifact_path.write_bytes("%PDF-1.7 тест".encode())
+    artifact_path = tmp_path / _PDF_NAME
+    artifact_path.write_bytes(_PDF_CONTENT)
+    artifact_checksum = checksum(artifact_path)
 
     async def _seed(session: object) -> None:
         from ahrefs_cases.classify.rulesets import seed_thresholds
@@ -202,7 +216,7 @@ def seeded(
                 fmt="PDF",
                 path=str(artifact_path),
                 filename=artifact_path.name,
-                checksum="0" * 64,
+                checksum=artifact_checksum,
                 built_at=datetime(2026, 1, 1, tzinfo=UTC),
             )
         )
@@ -346,11 +360,15 @@ def test_case_library_and_download(client: TestClient, seeded: dict[str, int]) -
     headers = _token(client)
     rows = client.get("/api/cases", headers=headers).json()
     assert rows[0]["domain"] == "alpha.example"
-    assert rows[0]["filename"].endswith("Кейс.pdf")
+    assert rows[0]["filename"] == _PDF_NAME
+    assert rows[0]["id"] == seeded["case"]
 
     downloaded = client.get(f"/api/cases/{seeded['case']}/download", headers=headers)
     assert downloaded.status_code == 200
+    assert downloaded.headers["content-type"] == "application/pdf"
+    assert _download_name(downloaded.headers["content-disposition"]) == _PDF_NAME
     assert downloaded.content.startswith(b"%PDF-")
+    assert downloaded.content == _PDF_CONTENT
 
 
 def test_library_shows_one_case_per_project(
@@ -429,6 +447,10 @@ def test_selection_returns_one_archive(client: TestClient, seeded: dict[str, int
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/zip"
     assert response.content.startswith(b"PK")
+    assert _download_name(response.headers["content-disposition"]) == "выборка-кейсов.zip"
+    with ZipFile(BytesIO(response.content)) as archive:
+        assert archive.namelist() == [_PDF_NAME]
+        assert archive.read(_PDF_NAME) == _PDF_CONTENT
 
 
 def test_selection_names_the_cases_it_could_not_give(
@@ -465,15 +487,32 @@ def test_selection_does_not_pose_as_the_pack(
     out.mkdir()
     monkeypatch.setattr(config.export, "output_dir", out)
     pack = out / "кейсы-2026-09-11.zip"
-    pack.write_bytes("PK\x03\x04полная пачка".encode())
+    with ZipFile(pack, "w") as bundle:
+        bundle.write(tmp_path / _PDF_NAME, arcname=_PDF_NAME)
+        manifest = f"домен;группа;файл\r\n{DOMAINS[0]};good;{_PDF_NAME}\r\n"
+        bundle.writestr("кейсы.csv", manifest.encode("utf-8-sig"))
+    original = pack.read_bytes()
     headers = _token(client)
 
     selection = client.get(f"/api/cases/selection/download?ids={seeded['case']}", headers=headers)
     assert selection.status_code == 200
     assert "выборка-кейсов.zip" in unquote(selection.headers["content-disposition"])
 
-    assert client.get("/api/cases/pack", headers=headers).json()["filename"] == pack.name
-    assert client.get("/api/cases/pack/download", headers=headers).content == pack.read_bytes()
+    with ZipFile(BytesIO(selection.content)) as selected:
+        assert selected.namelist() == [_PDF_NAME]
+        assert selected.read(_PDF_NAME) == _PDF_CONTENT
+    state = client.get("/api/cases/pack", headers=headers)
+    assert state.status_code == 200
+    assert state.json()["exists"] is True
+    assert state.json()["outdated"] is None
+    assert state.json()["filename"] == pack.name
+    downloaded = client.get("/api/cases/pack/download", headers=headers)
+    assert downloaded.status_code == 200
+    assert downloaded.content == pack.read_bytes() == original
+    with ZipFile(BytesIO(downloaded.content)) as full:
+        assert full.namelist() == [_PDF_NAME, "кейсы.csv"]
+        assert full.read(_PDF_NAME) == _PDF_CONTENT
+        assert full.read("кейсы.csv").decode("utf-8-sig") == manifest
     assert [path.name for path in out.rglob("*.zip")] == [pack.name]
 
 

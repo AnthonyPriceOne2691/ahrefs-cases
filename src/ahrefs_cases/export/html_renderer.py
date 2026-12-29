@@ -76,13 +76,31 @@ MAIN_SUBJECT = "org_traffic"
 
 TILE_COUNT = 3
 
+# Длинное слово не должно расширять шапку за счёт соседней колонки с периодом.
+# Перенос выполняет движок печати, поэтому сами значения и адреса ссылок не меняются.
+_LONG_WORDS = """<style>
+  .brief-head > div:first-child, .masthead > div:first-child {
+    flex: 1 1 0;
+    min-width: 0;
+    margin-right: 4mm;
+    overflow-wrap: anywhere;
+  }
+  .brief-head__aside, .masthead__aside { flex-shrink: 0; }
+  .brief-head__title, .masthead__title { line-height: 1.25; }
+  .brief-table { table-layout: fixed; }
+  /* При pre-wrap пробел в конце перенесённой строки входит в ширину текста. */
+  .brief-table .brief-table__value { padding-right: 2mm; overflow-wrap: anywhere; }
+  .narrative { overflow-wrap: anywhere; }
+</style>
+"""
+
 
 def render_html(case: CaseData, *, templates_dir: Path | None = None) -> str:
     """Кейс → HTML: лист брифа, затем с новой страницы лист «Динамика»."""
     template = _environment(templates_dir).get_template(TEMPLATE_NAME)
     hero = case.change(MAIN_SUBJECT)
     rest = [change for change in case.changes if change is not hero]
-    return template.render(
+    html = template.render(
         case=case,
         hero=hero,
         tiles=rest[:TILE_COUNT],
@@ -106,6 +124,7 @@ def render_html(case: CaseData, *, templates_dir: Path | None = None) -> str:
         links_note=LINKS_NOTE,
         screens=screens(case),
     )
+    return html.replace("</head>", _LONG_WORDS + "</head>", 1)
 
 
 def attribution(case: CaseData) -> str:

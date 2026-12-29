@@ -359,20 +359,51 @@ def test_missing_run_is_404(client: TestClient) -> None:
 def test_failed_job_marks_the_run(
     client: TestClient, writer: Callable[[Callable[..., object]], None]
 ) -> None:
-    """E7: наблюдателя снаружи нет, отметить падение обязана сама задача (L24)."""
+    """E7: сбой подготовки ожидающей задачи виден в карточке прогона (L24)."""
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ahrefs_cases.collect.run_journal import STAGE1, open_run
+
     headers = _headers(client)
-    run_id = client.post("/api/runs", headers=headers).json()["run_id"]
+    made: list[int] = []
 
-    def _boom(_run_id: int) -> None:
-        message = "нарочно сломано"
-        raise RuntimeError(message)
+    async def _queue(session: AsyncSession) -> None:
+        author = (await session.scalars(select(User).where(User.email == EMAIL))).one()
+        run = await open_run(session, author.id, 1, stage=STAGE1)
+        made.append(run.id)
 
-    with pytest.raises(RuntimeError):
+    writer(_queue)
+    (run_id,) = made
+    path = f"/api/runs/{run_id}"
+    assert client.get(path, headers=headers).json()["status"] == "queued"
+
+    with pytest.raises(RuntimeError, match="нарочно сломано"):
         asyncio.run(jobs._run_guarded(run_id, _explode()))
 
-    row = client.get(f"/api/runs/{run_id}", headers=headers).json()
+    row = client.get(path, headers=headers).json()
     assert row["status"] == "failed"
     assert "нарочно сломано" in row["error"]
+    assert row["started_at"] is None
+    assert row["finished_at"] is not None
+    assert row["units_actual"] == 0
+
+
+def test_failed_duplicate_preserves_finished_run(client: TestClient) -> None:
+    """Сбой повторной доставки сохраняет итог уже завершённого inline-прогона."""
+    headers = _headers(client)
+    started = client.post("/api/runs", headers=headers)
+    assert started.status_code == 202
+    run_id = started.json()["run_id"]
+    path = f"/api/runs/{run_id}"
+    before = client.get(path, headers=headers).json()
+    assert before["status"] == "done"
+    assert before["finished_at"] is not None
+
+    with pytest.raises(RuntimeError, match="нарочно сломано"):
+        asyncio.run(jobs._run_guarded(run_id, _explode()))
+
+    assert client.get(path, headers=headers).json() == before
 
 
 async def _explode() -> str:

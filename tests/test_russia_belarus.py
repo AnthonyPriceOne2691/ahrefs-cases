@@ -124,6 +124,245 @@ def test_nda_and_russia_are_two_columns(tmp_path: Path) -> None:
     assert rows["nda.example"][3:] == ["нет", "гео: «RU»"]
 
 
+@pytest.mark.parametrize(
+    "title",
+    [
+        "рф.example",
+        "пример.рф.example",
+        "https://shop.ru@neutral.example",
+        "https://shop.рф@neutral.example/catalog",
+        "https://neutral.example/path.ru",
+        "https://neutral.example/рф?next=shop.by",
+        "https://neutral.example?target=shop.рф",
+    ],
+)
+def test_only_the_actual_host_can_supply_a_zone(title: str) -> None:
+    assert stoplist.check(_case(title)) == ()
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("https://neutral.example@shop.by:443/catalog", ".by"),
+        ("https://shop.ru@shop.by/path.su", ".by"),
+        ("https://neutral.example@магазин.рф", "рф"),
+        ("Shop.RU", ".ru"),
+        ("поддомен.пример.бел", ".бел"),
+        ("shop.su.", ".su"),
+        ("https://shop.by:443/catalog", ".by"),
+        ("Доставка в РФ.", "рф"),
+    ],
+)
+def test_title_address_or_standalone_abbreviation(title: str, expected: str) -> None:
+    assert stoplist.check(_case(title)) == (stoplist.Hit("заголовок", expected),)
+
+
+@pytest.mark.parametrize("zone", ["ru", "by", "su", "рф", "бел", "рус"])
+def test_project_zone_is_checked_even_with_a_neutral_title(zone: str) -> None:
+    for domain in (f"shop.{zone}", f"shop.{zone}".encode("idna").decode("ascii")):
+        case = _case("Скрытый проект", domain=domain, anonymized=True)
+        expected = zone if zone == "рф" else f".{zone}"
+        assert stoplist.check(case) == (stoplist.Hit("домен", expected),)
+
+
+@pytest.mark.parametrize(
+    "city",
+    [
+        "Kazan",
+        "Gomel",
+        "Moskva",
+        "из Казани",
+        "в Новосибирске",
+        "из Екатеринбурга",
+        "Нижнего Новгорода",
+        "в Ростове-на-Дону",
+        "в Набережных Челнах",
+        "из Уфы",
+        "Пермью",
+        "в Тюмени",
+        "из Ярославля",
+        "Бресте",
+        "из Витебска",
+        "в Гомеле",
+        "Гродно",
+        "Могилёва",
+        "Mogilev",
+        "Vitebsk",
+        "Brest",
+        "Grodno",
+        "Yekaterinburg",
+        "Nizhny Novgorod",
+        "Naberezhnye Chelny",
+        "Владивосток",
+        "Хабаровск",
+        "Чебоксарах",
+        "Санкт-Петербурге",
+        "Москвой",
+        "Минском",
+        "Saint Petersburg",
+        "Кемерове",
+        "Новокузнецке",
+        "в Махачкале",
+        "Балашихи",
+        "Ставрополем",
+        "Астраханью",
+        "в Рязани",
+    ],
+)
+def test_owner_city_is_marked_as_a_whole_word(city: str) -> None:
+    hits = stoplist.check(_case("shop.example", owner=f"Отдел ({city})"))
+    assert len(hits) == 1
+    assert hits[0].where == "владелец"
+    assert hits[0].matched in city.casefold()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "ru.example",
+        "by.example",
+        "рф.example",
+        "shop.ru.example",
+        "shop.by.example",
+        "shop.рф.example",
+        "shop.su.example",
+        "shop.бел.example",
+        "shop.рус.example",
+        "shop.ruby",
+        "shop.baby",
+        "https://shop.example/path.ru",
+        "указано",
+        "показан",
+        "сёрфинг",
+        "ruby",
+        "baby",
+        "казанский",
+        "kazanova",
+        "minskaya",
+        "подмосковье",
+    ],
+)
+def test_partial_zone_or_city_does_not_mark_the_case(value: str) -> None:
+    assert stoplist.check(_case(value, domain=value, owner=value)) == ()
+
+
+def test_old_hits_keep_their_order_and_new_fields_reach_the_manifest(tmp_path: Path) -> None:
+    case = _case(
+        "Нейтральный заголовок",
+        geo="BY,RU",
+        niche="доставка из Москвы",
+        client="Яндекс",
+        brief={"goals": "Минск"},
+        domain="shop.su",
+        owner="Kazan",
+    )
+    expected = (
+        "гео: «BY»; гео: «RU»; ниша: «москв»; клиент: «яндекс»; "
+        "бриф: goals: «минск»; домен: «.su»; владелец: «kazan»"
+    )
+    assert stoplist.pr_note(case) == expected
+    bundle = pack([ToPack(1, case.domain, case)], output_dir=tmp_path)
+    _, rows = _listed(bundle.path)
+    assert rows[case.domain][4] == expected
+
+
+def test_same_domain_and_title_do_not_duplicate_the_note() -> None:
+    case = _case("магазин.рф", domain="магазин.рф".encode("idna").decode("ascii"))
+    assert stoplist.pr_note(case) == "заголовок: «рф»"
+
+
+def test_identical_punycode_title_and_domain_mark_the_city_once() -> None:
+    encoded = "казань.example".encode("idna").decode("ascii")
+    case = _case(encoded, domain=encoded)
+    assert stoplist.check(case) == (stoplist.Hit("заголовок", "казань"),)
+
+
+def test_unicode_and_punycode_city_names_are_equivalent() -> None:
+    readable = "казань.example"
+    encoded = readable.encode("idna").decode("ascii")
+    for title, domain in ((readable, encoded), (encoded, readable)):
+        case = _case(title, domain=domain)
+        assert stoplist.check(case) == (stoplist.Hit("заголовок", "казань"),)
+
+
+def test_punycode_title_marks_the_city_without_a_project_domain() -> None:
+    encoded = "гомель.example".encode("idna").decode("ascii")
+    assert stoplist.check(_case(encoded)) == (stoplist.Hit("заголовок", "гомель"),)
+
+
+def test_new_checks_cover_owner_and_brief_without_changing_geo_priority() -> None:
+    case = _case("shop.example", geo="RU", owner="Яндекс", brief={"goals": "Kazan"})
+    assert stoplist.pr_note(case) == "гео: «RU»; бриф: goals: «kazan»; владелец: «яндекс»"
+
+
+def test_voronezh_in_instrumental_case_is_marked() -> None:
+    case = _case("shop.example", owner="Отдел под Воронежем")
+    assert stoplist.check(case) == (stoplist.Hit("владелец", "воронежем"),)
+
+
+@pytest.mark.parametrize("word", ["МСК", "СПБ", "РБ"])
+def test_abbreviation_after_a_dot_is_preserved(word: str) -> None:
+    case = _case("shop.example", niche=f"г.{word}")
+    assert stoplist.check(case) == (stoplist.Hit("ниша", word.casefold()),)
+
+
+def test_cyrillic_zone_keeps_its_position_among_abbreviations() -> None:
+    case = _case("пример.рф СПБ")
+    assert stoplist.check(case) == (
+        stoplist.Hit("заголовок", "рф"),
+        stoplist.Hit("заголовок", "спб"),
+    )
+
+
+def test_only_final_cyrillic_zones_join_abbreviations_in_text_order() -> None:
+    case = _case("РБ пример.рф.example сайт.рф МСК другой.рф СПБ")
+    assert [hit.matched for hit in stoplist.check(case)] == ["рб", "рф", "мск", "рф", "спб"]
+
+
+def test_standalone_rf_survives_next_to_addresses() -> None:
+    case = _case("РФ рф.example СПБ https://shop.ru@neutral.example РФ")
+    assert [hit.matched for hit in stoplist.check(case)] == ["рф", "спб", "рф"]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "https://localhost/catalog.ru",
+        "http://intranet:8080/catalog.by",
+        "https://[::1]/catalog.ru",
+        "https://[2001:db8::1]:443/catalog.рф",
+        "https://localhost?target=shop.su",
+        "https://[::1]/рф?target=shop.by",
+    ],
+)
+def test_url_without_domain_does_not_supply_a_zone_from_its_path(title: str) -> None:
+    assert stoplist.check(_case(title)) == ()
+
+
+@pytest.mark.parametrize("url", ["https://localhost/catalog.ru", "https://[::1]/catalog.рф"])
+def test_url_without_domain_preserves_the_next_valid_host(url: str) -> None:
+    case = _case(f"{url} shop.by")
+    assert stoplist.check(case) == (stoplist.Hit("заголовок", ".by"),)
+
+
+def test_rejected_host_does_not_mark_the_case() -> None:
+    assert stoplist.check(_case("bad_name.ru")) == ()
+
+
+def test_rejected_host_does_not_hide_the_next_valid_zone() -> None:
+    case = _case("bad_name.ru shop.by")
+    assert stoplist.check(case) == (stoplist.Hit("заголовок", ".by"),)
+
+
+def test_city_and_zone_are_checked_in_each_project_field() -> None:
+    case = _case("Gomel", domain="kazan.example", owner="Отдел shop.рус")
+    assert stoplist.check(case) == (
+        stoplist.Hit("заголовок", "gomel"),
+        stoplist.Hit("домен", "kazan"),
+        stoplist.Hit("владелец", ".рус"),
+    )
+
+
 def test_failed_mention_check_fails_its_own_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -48,10 +48,10 @@ from ahrefs_cases.cases.numbers_check import numbers_mismatch
 from ahrefs_cases.cases.screens import load_screens
 from ahrefs_cases.classify import verdicts as verdicts_module
 from ahrefs_cases.classify.deltas import between
-from ahrefs_cases.classify.points import KW_TOP10, Point, window_from
+from ahrefs_cases.classify.points import KW_TOP10, Point, stored_months
 from ahrefs_cases.classify.recalc import ruleset_by_version
 from ahrefs_cases.classify.rulesets import active_ruleset, thresholds_of
-from ahrefs_cases.classify.series import MetricSeries, bought_countries, load_series
+from ahrefs_cases.classify.series import MetricSeries, load_series
 from ahrefs_cases.classify.thresholds import Windows
 from ahrefs_cases.collect.cache import next_campaign_start
 from ahrefs_cases.collect.run_journal import failure_reason
@@ -147,8 +147,8 @@ def build_case(
         changes=changes,
         highlights=highlights_module.pick(changes),
         series=chart_series(series),
-        window_a=tuple(window_from(verdict.point_a.at, verdict.point_a.months_used, forward=True)),
-        window_b=tuple(window_from(verdict.point_b.at, verdict.point_b.months_used, forward=False)),
+        window_a=verdict.point_a.window(forward=True),
+        window_b=verdict.point_b.window(forward=False),
         owner=project.owner or "",
         client=project.client or "",
         # Умолчание колонки ставит база при вставке; у проекта, собранного в памяти
@@ -214,12 +214,7 @@ def _with_keywords_total(point: Point) -> Point:
     total = keywords_total(point.values)
     if total is None:
         return point
-    return Point(
-        at=point.at,
-        values=point.values,
-        derived={**point.derived, KW_TOTAL: total},
-        months_used=point.months_used,
-    )
+    return replace(point, derived={**point.derived, KW_TOTAL: total})
 
 
 def stale_subjects(verdict: VerdictView, series: MetricSeries) -> tuple[str, ...]:
@@ -286,6 +281,7 @@ def _point_from_json(payload: Mapping[str, Any]) -> Point:
             values={Metric(key): float(value) for key, value in values.items()},
             derived={str(key): float(value) for key, value in derived.items()},
             months_used=int(payload["months_used"]),
+            months=stored_months(payload),
         )
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         message = f"точка вердикта не той формы: {exc}"
@@ -371,14 +367,15 @@ async def _attempt(
     if mismatch is not None:
         return _mismatch(project, mismatch, rows=verdict.source)
 
-    series = await load_series(session, project.id, source)
+    countries: set[str] = set()
+    series = await load_series(session, project.id, source, countries=countries)
     view = VerdictView.of(verdict, version)
     next_start = await next_campaign_start(session, project)
     diverged = numbers_mismatch(project, view, series, windows, next_start=next_start)
     if diverged is not None:
         return _mismatch(project, diverged, rows=verdict.source)
 
-    note = rows_note(project.geo, await bought_countries(session, project.id, source))
+    note = rows_note(project.geo, tuple(sorted(countries)))
     # Конец измерения — тем же днём и той же соседней кампанией, что у сверки выше (Z75).
     after_end = AfterEnd.measured(
         project.period_end,

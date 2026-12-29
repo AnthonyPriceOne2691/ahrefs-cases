@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases.collect.endpoints import EndpointSpec
 from ahrefs_cases.collect.fixtures.provider import AhrefsFixture
+from ahrefs_cases.collect.fixtures.scenarios import ScenarioName
+from ahrefs_cases.collect.fixtures.table import ScenarioTable
 from ahrefs_cases.collect.provider import HistoryRequest, HistoryResult
 from ahrefs_cases.collect.purchases import bought_metrics
 from ahrefs_cases.collect.run_journal import system_user
@@ -31,14 +33,14 @@ COLUMNS = (
 )
 NOW = date(2026, 9, 15)
 EMPTY = "empty.example.com"
-"""Домен, которому фикстура отвечает пустой историей (`data/fixtures/scenarios.yml`)."""
+"""Синтетический домен с явно заданной пустой историей."""
 
 
 class CountingFixture(AhrefsFixture):
     """Фикстура, считающая обращения: «не спрашивали» доказывается числом."""
 
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(table=ScenarioTable(assignments={EMPTY: ScenarioName.EMPTY}))
         self.calls: list[str] = []
 
     async def fetch_history(self, spec: EndpointSpec, request: HistoryRequest) -> HistoryResult:
@@ -59,7 +61,12 @@ async def _load(session: AsyncSession, domain: str, start: str = "2025-01-01") -
 async def _confirm_empty(session: AsyncSession) -> None:
     """Спросить и переспросить: памяти о пустом домене нужно два пустых ответа подряд."""
     for _ in range(2):
-        await collect_all(session, AhrefsFixture(), now=NOW)
+        provider = CountingFixture()
+        report = await collect_all(session, provider, now=NOW)
+        assert provider.calls == [EMPTY]
+        assert report.projects_skipped == 1
+        assert report.points_written == 0
+        assert report.units_spent == 0
 
 
 async def test_empty_domain_memory_survives_deletion(db_session: AsyncSession) -> None:
@@ -69,14 +76,24 @@ async def test_empty_domain_memory_survives_deletion(db_session: AsyncSession) -
     за запрос и два подтверждения заново на каждый домен (M105, Z40).
     """
     gone = await _load(db_session, EMPTY)
+    old_id = gone.id
     await _confirm_empty(db_session)
     await delete_rows(db_session, gone)
-    await _load(db_session, EMPTY)
+    reloaded = await _load(db_session, EMPTY)
+    assert reloaded.id != old_id
 
     again = CountingFixture()
-    await collect_all(db_session, again, now=NOW)
+    report = await collect_all(db_session, again, now=NOW)
 
     assert again.calls == []
+    assert report.status == RunStatus.DONE.value
+    assert report.requests_made == 0
+    assert report.requests_saved == 1
+    assert report.units_spent == 0
+    spent = select(UnitsLedger).where(
+        UnitsLedger.run_id == report.run_id, UnitsLedger.kind == LedgerKind.SPENT
+    )
+    assert await db_session.scalar(spent) is None
 
 
 async def test_live_campaigns_keep_their_own_memory(db_session: AsyncSession) -> None:

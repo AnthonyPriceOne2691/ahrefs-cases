@@ -33,6 +33,16 @@ class Point:
     values: Mapping[Metric, float]
     derived: Mapping[str, float]
     months_used: int
+    """Число месяцев окна с измеренным трафиком, включая нулевые значения."""
+
+    months: tuple[date, ...] | None = None
+    """Месяцы измерений для графика. У прежних вердиктов список неизвестен."""
+
+    def window(self, *, forward: bool) -> tuple[date, ...]:
+        """Восстанавливаем непрерывное окно только для прежних точек."""
+        if self.months is not None:
+            return self.months
+        return tuple(window_from(self.at, self.months_used, forward=forward))
 
     def get(self, metric: Metric) -> float | None:
         return self.values.get(metric)
@@ -115,13 +125,11 @@ def _average(series: MetricSeries, months: list[date], *, at: date) -> Point:
     — разные вещи, и подмена первого вторым даёт готовый ложный кейс о падении.
     """
     values: dict[Metric, float] = {}
-    used = 0
     for metric, by_month in series.items():
         present = [by_month[month] for month in months if month in by_month]
         if not present:
             continue
         values[metric] = sum(present) / len(present)
-        used = max(used, len(present))
 
     derived: dict[str, float] = {}
     top3 = values.get(Metric.KW_TOP3)
@@ -129,7 +137,15 @@ def _average(series: MetricSeries, months: list[date], *, at: date) -> Point:
     if top3 is not None or top4_10 is not None:
         derived[KW_TOP10] = (top3 or 0.0) + (top4_10 or 0.0)
 
-    return Point(at=at, values=values, derived=derived, months_used=used)
+    # Общая ось вердикта следует месяцам трафика. При отсутствии трафика
+    # сохраняем месяцы доступных измерений других метрик.
+    traffic = series.get(Metric.ORG_TRAFFIC, {})
+    measured = tuple(month for month in months if month in traffic)
+    # Другие метрики могут дополнить ось графика, но не покрытие трафика.
+    used = len(measured)
+    if not measured:
+        measured = tuple(month for month in months if any(month in row for row in series.values()))
+    return Point(at=at, values=values, derived=derived, months_used=used, months=measured)
 
 
 def window_a(period_start: date, windows: Windows) -> list[date]:
@@ -159,6 +175,21 @@ def baseline_window(period_start: date, windows: Windows) -> list[date]:
     return sorted(
         _shift(period_start, -offset) for offset in range(1, windows.pre_start_baseline_months + 1)
     )
+
+
+def stored_months(payload: Mapping[str, object]) -> tuple[date, ...] | None:
+    """Прочитать фактические месяцы точки из JSON прежнего или нового вердикта."""
+    if "months" not in payload:
+        return None
+    raw = payload["months"]
+    if not isinstance(raw, list):
+        message = "месяцы точки вердикта должны быть списком дат"
+        raise ValueError(message)
+    dates = tuple(date.fromisoformat(item) for item in raw)
+    if any(day.day != 1 for day in dates) or dates != tuple(sorted(set(dates))):
+        message = "месяцы точки вердикта должны идти по порядку без повторов"
+        raise ValueError(message)
+    return dates
 
 
 def window_from(anchor: date, months: int, *, forward: bool) -> list[date]:

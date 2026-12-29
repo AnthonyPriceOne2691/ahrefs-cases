@@ -22,6 +22,7 @@ import pytest
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from tests.cli_world import own_world
+from tests.test_collect_resilience import isolated_run_session
 
 from ahrefs_cases import config
 from ahrefs_cases.collect.endpoints import EndpointSpec
@@ -127,13 +128,14 @@ async def test_failed_run_starts_no_new_purchases(
     До правки задачи `as_completed` оставались после выхода исключения и докупали
     остаток списка — ответы, которые уже никто не запишет.
     """
-    await _load(db_session, [f"stop{index:02d}.example.com" for index in range(12)])
+    async with isolated_run_session(db_session) as session:
+        await _load(session, [f"stop{index:02d}.example.com" for index in range(12)])
 
-    with pytest.raises(RuntimeError, match="третьей записи"):
-        await collect_all(db_session, failure.provider, now=NOW)
-    await asyncio.sleep(0.3)
+        with pytest.raises(RuntimeError, match="третьей записи"):
+            await collect_all(session, failure.provider, now=NOW)
+        await asyncio.sleep(0.3)
 
-    assert len(failure.provider.calls) == failure.calls_at_failure
+        assert len(failure.provider.calls) == failure.calls_at_failure
 
 
 async def test_no_collect_task_outlives_the_failed_run(
@@ -155,12 +157,13 @@ async def test_no_collect_task_outlives_the_failed_run(
         await real(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(runner, "_fail_run", fail_run)
-    await _load(db_session, [f"left{index:02d}.example.com" for index in range(12)])
+    async with isolated_run_session(db_session) as session:
+        await _load(session, [f"left{index:02d}.example.com" for index in range(12)])
 
-    with pytest.raises(RuntimeError, match="третьей записи"):
-        await collect_all(db_session, failure.provider, now=NOW)
+        with pytest.raises(RuntimeError, match="третьей записи"):
+            await collect_all(session, failure.provider, now=NOW)
 
-    assert left == [[]]
+        assert left == [[]]
 
 
 async def test_task_name_is_real(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:

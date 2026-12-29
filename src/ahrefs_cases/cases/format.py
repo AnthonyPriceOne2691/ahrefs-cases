@@ -58,8 +58,25 @@ def percent(value: float | None) -> str:
     """
     if value is None:
         return "с нуля"
-    digits = 0 if abs(value) >= 10 else 1
-    return f"{_rounded(value, digits):+.{digits}f}{PERCENT}".replace(".", ",")
+    rounded = _printed_percent(value)
+    if rounded == 0:
+        return f"0{PERCENT}"
+    shown = f"{rounded:+,f}".replace(",", THOUSANDS).replace(".", ",")
+    return f"{shown}{PERCENT}"
+
+
+def _printed_percent(value: float) -> Decimal:
+    """Округление процента для печати и отбора показателей роста в брифе."""
+    return _rounded(value, 0 if abs(value) >= 10 else 1)
+
+
+def shows_growth(change: Change) -> bool:
+    """В перечень роста попадает только прирост, видимый после округления."""
+    if not change.grew:
+        return False
+    if in_rating_points(change.subject):
+        return _printed(change.after) > _printed(change.before)
+    return change.pct is None or _printed_percent(change.pct) > 0
 
 
 def in_rating_points(subject: str) -> bool:

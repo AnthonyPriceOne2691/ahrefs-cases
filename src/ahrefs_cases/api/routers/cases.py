@@ -13,12 +13,14 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import shutil
 import tempfile
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import anyio.to_thread
@@ -27,17 +29,22 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
+from starlette.types import Receive, Scope, Send
 
 from ahrefs_cases import config
 from ahrefs_cases.api.deps import SessionDep, require_right
 from ahrefs_cases.api.schemas import MAX_PAGE, CaseRow, PackView
-from ahrefs_cases.cases.freshness import case_mismatch
+from ahrefs_cases.cases import store
+from ahrefs_cases.cases.freshness import case_mismatch, missing_publication_warning
 from ahrefs_cases.classify.rulesets import active_ruleset
 from ahrefs_cases.export.archive import newest_pack
-from ahrefs_cases.export.removal import holds_deleted_case
+from ahrefs_cases.export.pdf_renderer import unique_name
+from ahrefs_cases.export.removal import PackCheck, check_pack
 from ahrefs_cases.storage.models.case import Case, CaseArtifact
 from ahrefs_cases.storage.models.project import Project
 from ahrefs_cases.storage.models.verdict import Verdict
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/cases",
@@ -71,10 +78,21 @@ async def list_cases(
     `/api/projects/{id}/case`: вопрос тот же самый («какой файл отправить
     клиенту»), и второй ответ на него разошёлся бы с первым.
     """
+    # Выбираем файл до пагинации в том же порядке, что и при скачивании.
+    # История артефактов не должна занимать несколько строк библиотеки.
+    latest_artifact_id = (
+        select(CaseArtifact.id)
+        .where(CaseArtifact.case_id == Case.id)
+        .order_by(CaseArtifact.built_at.desc(), CaseArtifact.id.desc())
+        .limit(1)
+        .correlate(Case)
+        .scalar_subquery()
+    )
     stmt = (
         select(Case, Project, CaseArtifact)
+        .select_from(Case)
         .join(Project, Project.id == Case.project_id)
-        .outerjoin(CaseArtifact, CaseArtifact.case_id == Case.id)
+        .outerjoin(CaseArtifact, CaseArtifact.id == latest_artifact_id)
         .order_by(Case.created_at.desc(), Case.id.desc())
         .limit(limit)
         .offset(offset)
@@ -95,7 +113,7 @@ async def list_cases(
             project_id=case.project_id,
             domain=project.domain,
             version=case.version,
-            anonymized=case.anonymized,
+            anonymized=not project.publishable,
             status=case.status.value,
             created_at=case.created_at,
             filename=artifact.filename if artifact is not None else None,
@@ -159,6 +177,16 @@ PACK_OF_DELETED = "в пачке кейс удалённого проекта �
 """Почему пачку не отдают. Одни слова на состояние и на отказ скачивания."""
 
 
+def pack_warning(check: PackCheck, deleted_note: str = PACK_OF_DELETED) -> str | None:
+    """Одна причина отказа для карточки, скачивания и уведомлений."""
+    if check.unusable:
+        reason = "архив не читается" if check.count is None else "в архиве нет PDF"
+        return f"{reason} — соберите пачку кейсов заново"
+    if check.publication_revoked:
+        return "в пачке кейс, который стал непубличным — пересоберите кейсы"
+    return deleted_note if check.deleted else None
+
+
 @router.get("/pack", response_model=PackView)
 async def pack_state(session: SessionDep) -> PackView:
     """Что за пачка лежит, когда собрана и можно ли её отдавать.
@@ -173,21 +201,55 @@ async def pack_state(session: SessionDep) -> PackView:
             exists=False,
             note="пачка ещё не собиралась: соберите кейсы, и архив появится здесь",
         )
+    check = await check_pack(session, path)
+    warning = pack_warning(check)
+    if check.unusable:
+        return PackView(exists=False, note=warning or "соберите пачку кейсов заново")
     stat = await anyio.to_thread.run_sync(path.stat)
-    deleted = await holds_deleted_case(session, path)
+    outdated: Literal["publication_revoked", "project_deleted"] | None = None
+    if check.publication_revoked:
+        outdated = "publication_revoked"
+    elif check.deleted:
+        outdated = "project_deleted"
     return PackView(
         exists=True,
         filename=path.name,
         size_bytes=stat.st_size,
         built_at=datetime.fromtimestamp(stat.st_mtime, tz=UTC),
-        note=PACK_OF_DELETED if deleted else "архив собран последней сборкой кейсов",
-        outdated="project_deleted" if deleted else None,
+        note=warning or "архив собран последней сборкой кейсов",
+        outdated=outdated,
     )
+
+
+class _PackResponse(FileResponse):
+    """Копия принадлежит запросу до конца отправки, включая обрыв соединения."""
+
+    def __init__(self, path: Path, temporary: tempfile.TemporaryDirectory[str]) -> None:
+        super().__init__(path, filename=path.name, media_type="application/zip")
+        self._temporary = temporary
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(self._temporary.cleanup)
+
+
+def _copy_pack(source: Path) -> tempfile.TemporaryDirectory[str]:
+    """Снять копию до проверки, пока новое имя сборки не подменило файл ответа."""
+    temporary = tempfile.TemporaryDirectory(prefix="pack-download-")
+    try:
+        shutil.copyfile(source, Path(temporary.name) / source.name)
+    except BaseException:
+        temporary.cleanup()
+        raise
+    return temporary
 
 
 @router.get("/pack/download")
 async def download_pack(session: SessionDep) -> FileResponse:
-    """Отдать пачку целиком — тем же файлом, что лежит в каталоге выгрузки.
+    """Отдать проверенную копию пачки под исходным именем.
 
     Пачку с кейсом удалённого проекта не отдаём, пока её не пересобрали
     (решение владельца 24.09.2026): удаление унесло кейс, а копия PDF в архиве
@@ -199,9 +261,91 @@ async def download_pack(session: SessionDep) -> FileResponse:
             status_code=status.HTTP_404_NOT_FOUND,
             detail="пачки кейсов нет: она собирается прогоном сборки кейсов",
         )
-    if await holds_deleted_case(session, path):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=PACK_OF_DELETED)
-    return FileResponse(path, filename=path.name, media_type="application/zip")
+    try:
+        temporary = await anyio.to_thread.run_sync(_copy_pack, path)
+    except OSError as exc:
+        logger.exception("pack_download_copy_failed")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Не удалось подготовить архив. Повторите скачивание позже.",
+        ) from exc
+    try:
+        target = Path(temporary.name) / path.name
+        warning = pack_warning(await check_pack(session, target))
+        if warning is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=warning)
+        return _PackResponse(target, temporary)
+    except BaseException:
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(temporary.cleanup)
+        raise
+
+
+def _verified_copy(artifact: CaseArtifact, target: Path) -> None:
+    """Проверить именно те байты, которые уйдут в ответ или архив.
+
+    Исходный файл могут заменить после проверки. Копия принадлежит одному
+    запросу и остаётся неизменной до окончания выдачи. Вызывается в потоке.
+    """
+    source = Path(artifact.path)
+    try:
+        if not source.is_file():
+            raise FileNotFoundError(artifact.filename)
+        shutil.copyfile(source, target)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"файл кейса не найден на диске: {artifact.filename}",
+        ) from exc
+    if store.checksum(target) != artifact.checksum:
+        logger.warning("case_checksum_mismatch", extra={"case_id": artifact.case_id})
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Контрольная сумма PDF не совпадает. Кейс нужно пересобрать.",
+        )
+
+
+def _verified_response(artifact: CaseArtifact) -> FileResponse:
+    """Копия живёт до завершения отправки, при отказе удаляется сразу."""
+    temporary = tempfile.TemporaryDirectory(prefix="case-download-")
+    try:
+        target = Path(temporary.name) / "case.pdf"
+        _verified_copy(artifact, target)
+        return FileResponse(
+            target,
+            filename=artifact.filename,
+            media_type="application/pdf",
+            background=BackgroundTask(temporary.cleanup),
+        )
+    except BaseException:
+        temporary.cleanup()
+        raise
+
+
+PUBLICATION_WARNING = "Проект стал непубличным. Пересоберите кейс: в файле нет предупреждения"
+
+
+async def _download_artifacts(
+    session: AsyncSession, wanted: Sequence[int], *, selection: bool
+) -> dict[int, CaseArtifact]:
+    """Одна сверка всех запрошенных версий до чтения файлов и создания ZIP."""
+    stmt = (
+        select(CaseArtifact, Case, Project.publishable, Project.domain)
+        .select_from(CaseArtifact)
+        .join(Case, Case.id == CaseArtifact.case_id)
+        .join(Project, Project.id == Case.project_id)
+        .where(CaseArtifact.case_id.in_(wanted))
+        .order_by(CaseArtifact.built_at.desc(), CaseArtifact.id.desc())
+    )
+    newest: dict[int, CaseArtifact] = {}
+    for artifact, case, publishable, domain in (await session.execute(stmt)).all():
+        if missing_publication_warning(anonymized=case.anonymized, publishable=publishable):
+            detail = PUBLICATION_WARNING
+            if selection:
+                detail = f"{domain} (проект №{case.project_id}). {detail}"
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+        newest.setdefault(case.id, artifact)
+    return newest
 
 
 MAX_SELECTION = 100
@@ -230,20 +374,7 @@ async def download_selection(
     (см. `test_pack_word_does_not_become_a_case_id`).
     """
     wanted = list(dict.fromkeys(ids))
-    artifacts = (
-        await session.execute(
-            select(CaseArtifact, Case)
-            .join(Case, Case.id == CaseArtifact.case_id)
-            .where(CaseArtifact.case_id.in_(wanted))
-            .order_by(CaseArtifact.built_at.desc())
-        )
-    ).all()
-
-    # По одному свежему артефакту на кейс: пересборка добавляет строку, и без
-    # этого в архив уехали бы две версии одного кейса под одним именем.
-    newest: dict[int, CaseArtifact] = {}
-    for artifact, case in artifacts:
-        newest.setdefault(case.id, artifact)
+    newest = await _download_artifacts(session, wanted, selection=True)
 
     missing = [case_id for case_id in wanted if case_id not in newest]
     if missing:
@@ -266,25 +397,24 @@ async def download_selection(
         os.close(handle)
         out = Path(name)
         try:
-            with ZipFile(out, "w", ZIP_DEFLATED) as archive:
+            with (
+                tempfile.TemporaryDirectory(prefix="case-selection-") as temporary,
+                ZipFile(out, "w", ZIP_DEFLATED) as archive,
+            ):
+                target = Path(temporary) / "case.pdf"
+                used: set[str] = set()
                 for case_id in wanted:
                     artifact = newest[case_id]
-                    path = Path(artifact.path)
-                    if not path.is_file():
-                        raise FileNotFoundError(artifact.filename)
-                    archive.write(path, arcname=artifact.filename)
+                    _verified_copy(artifact, target)
+                    # После удаления разделителей имена разных кампаний могут совпасть.
+                    flat_name = artifact.filename.replace("/", " ").replace("\\", " ")
+                    archive.write(target, arcname=unique_name(flat_name, used))
         except BaseException:
             out.unlink(missing_ok=True)
             raise
         return out
 
-    try:
-        archive_path = await anyio.to_thread.run_sync(_build)
-    except FileNotFoundError as missing_file:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"файл кейса не найден на диске: {missing_file}",
-        ) from missing_file
+    archive_path = await anyio.to_thread.run_sync(_build)
 
     return FileResponse(
         archive_path,
@@ -297,28 +427,11 @@ async def download_selection(
 @router.get("/{case_id}/download")
 async def download_case(case_id: int, session: SessionDep) -> FileResponse:
     """Отдать файл кейса под тем именем, под которым он уйдёт клиенту."""
-    artifact = (
-        (
-            await session.execute(
-                select(CaseArtifact)
-                .where(CaseArtifact.case_id == case_id)
-                .order_by(CaseArtifact.built_at.desc())
-            )
-        )
-        .scalars()
-        .first()
-    )
+    artifacts = await _download_artifacts(session, [case_id], selection=False)
+    artifact = artifacts.get(case_id)
     if artifact is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"у кейса {case_id} нет артефакта"
         )
 
-    path = Path(artifact.path)
-    # Проверка файла — обращение к диску: в асинхронном обработчике оно уходит
-    # в поток, иначе один медленный том останавливает весь цикл событий.
-    if not await anyio.to_thread.run_sync(path.is_file):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"файл кейса не найден на диске: {artifact.filename}",
-        )
-    return FileResponse(path, filename=artifact.filename, media_type="application/pdf")
+    return await anyio.to_thread.run_sync(_verified_response, artifact)

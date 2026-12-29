@@ -20,13 +20,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tests.settled import SETTLED
 
 from ahrefs_cases.classify.preview import preview
-from ahrefs_cases.classify.recalc import recalc
+from ahrefs_cases.classify.recalc import activate, recalc
 from ahrefs_cases.classify.rulesets import seed_thresholds
 from ahrefs_cases.classify.thresholds import load_seed
 from ahrefs_cases.classify.verdicts import classify_all
 from ahrefs_cases.intake.accept import accept
 from ahrefs_cases.intake.csv_source import parse_csv_text
-from ahrefs_cases.storage._enums import Metric, MetricSource, ProjectStatus
+from ahrefs_cases.storage._enums import Group, Metric, MetricSource, ProjectStatus
 from ahrefs_cases.storage.models.metric_point import MetricPoint
 from ahrefs_cases.storage.models.project import Project
 from ahrefs_cases.storage.models.ruleset import Ruleset
@@ -103,6 +103,85 @@ async def _classified(session: AsyncSession, domain: str, growth: float) -> Proj
     return project
 
 
+async def _delayed_growth(session: AsyncSession, project: Project) -> None:
+    """Трафик достигает порога хороших только через два месяца после конца работ."""
+    months = [date(2025, month, 1) for month in range(1, 13)]
+    months.extend((date(2026, 1, 1), date(2026, 2, 1)))
+    for month in months:
+        baseline = month < date(2025, 3, 1)
+        traffic = 600.0 if month > PERIOD_END else 200.0
+        values = {
+            Metric.ORG_TRAFFIC: 0.0 if baseline else traffic,
+            Metric.REFDOMAINS: 10.0 if baseline else 20.0,
+            Metric.DR: 20.0 if baseline else 27.0,
+        }
+        for metric, value in values.items():
+            session.add(
+                MetricPoint(
+                    project_id=project.id,
+                    metric=metric,
+                    point_date=month,
+                    value=value,
+                    source=MetricSource.FIXTURE,
+                    fetched_at=datetime(2026, 3, 1, tzinfo=UTC),
+                )
+            )
+    await session.flush()
+
+
+async def test_three_rules_meet_in_preview(db_session: AsyncSession) -> None:
+    """Рост с нуля, сдвиг точки Б и два подтверждения вместе дают good без записи."""
+    project = await _project(db_session, "delayed.example.com")
+    await _delayed_growth(db_session, project)
+    today = date(2026, 4, 1)
+    before_status = project.status
+    status = select(Project.status).where(Project.id == project.id)
+    verdicts = select(func.count()).select_from(Verdict)
+    assert await db_session.scalar(verdicts) == 0
+
+    # Без сдвига трафик равен 200. После сдвига он равен 600.
+    # Ссылочные домены выросли на 100 %, DR вырос на 7 пунктов.
+    cases = (
+        ("2026-09-P9", 2, 500.0, 5.0, Group.GOOD),
+        ("2026-09-P10", 0, 500.0, 5.0, Group.MEDIUM),
+        ("2026-09-P11", 2, None, 5.0, Group.MEDIUM),
+        ("2026-09-P12", 2, 500.0, 10.0, Group.MEDIUM),
+    )
+    for version, shift, zero_min, dr_min, expected in cases:
+        thresholds = load_seed()
+        thresholds.version = version
+        thresholds.windows.point_a_months = 2
+        thresholds.windows.point_b_months = 2
+        thresholds.windows.point_b_after_end_months = shift
+        thresholds.windows.pre_start_baseline_months = 0
+        thresholds.good.org_traffic.from_zero_abs_min = zero_min
+        thresholds.good.supporting.refdomains_growth_pct_min = 50.0
+        thresholds.good.supporting.dr_growth_abs_min = dr_min
+        thresholds.good.supporting_required = 2
+        thresholds.medium.org_traffic.from_zero_abs_min = 100.0
+        thresholds.medium.supporting_required = 0
+        payload = thresholds.model_dump(mode="json")
+        db_session.add(
+            Ruleset(version=version, payload=payload, is_active=False, note="тестовая версия")
+        )
+        await db_session.flush()
+
+        report = await preview(db_session, version, source=MetricSource.FIXTURE, today=today)
+
+        assert report.total == 1
+        assert report.missing_data == (), version
+        assert report.changes == ()
+        assert report.unchanged == 0
+        assert len(report.first_time) == 1
+        change = report.first_time[0]
+        assert change.domain == project.domain
+        assert change.before is None
+        assert change.after is expected, version
+        await db_session.flush()
+        assert await db_session.scalar(verdicts) == 0, version
+        assert await db_session.scalar(status) is before_status, version
+
+
 async def test_preview_writes_nothing(db_session: AsyncSession) -> None:
     """E2: предпросмотр показывает «было → стало» и **не пишет в базу**.
 
@@ -152,7 +231,8 @@ async def test_preview_matches_what_recalc_will_do(db_session: AsyncSession) -> 
     previewed = {change.domain: change.after for change in (*shown.changes, *shown.first_time)}
     for domain, group in previewed.items():
         assert stored[domain] is group, f"предпросмотр и пересчёт разошлись на {domain}"
-    assert len(stored) == shown.total - len(shown.missing_data)
+    assert len(stored) == shown.total == 2
+    assert len(shown.changes) + len(shown.first_time) + shown.unchanged == shown.total
 
 
 async def test_no_changes_is_said_in_words(db_session: AsyncSession) -> None:
@@ -191,24 +271,87 @@ async def test_project_without_verdict_is_shown_not_hidden(db_session: AsyncSess
 
 
 async def test_missing_data_is_shown_apart_from_unchanged(db_session: AsyncSession) -> None:
-    """E9b: проект, которому версия просит непокупленные месяцы, показан отдельно.
-
-    Он не «не изменится» — его этой версией считать нечем. Слить эти два
-    состояния значит показать «всё в порядке» там, где не хватает данных
-    (урок L30).
-    """
-    await _classified(db_session, "gap.example.com", growth=1.5)
+    """E9b: нехватка месяцев объясняет переход в группу insufficient_data."""
+    project = await _classified(db_session, "gap.example.com", growth=1.5)
+    history = select(Verdict.__table__).order_by(Verdict.id)
+    before = (await db_session.execute(history)).all()
+    (previous,) = before
+    assert previous.group is not Group.INSUFFICIENT_DATA
     demanding = await _ruleset(db_session, "2026-09-P5", baseline_months=3)
 
     report = await preview(
         db_session, demanding.version, source=MetricSource.FIXTURE, today=SETTLED
     )
 
-    assert report.changes == ()
-    assert report.unchanged == 0, "проект с нехваткой не считается неизменившимся"
+    await db_session.flush()
+    assert (await db_session.execute(history)).all() == before
+    assert report.total == 1
+    assert report.first_time == ()
+    assert report.unchanged == 0
+    (change,) = report.changes
+    assert change.domain == project.domain
+    assert change.before is previous.group
+    assert change.after is Group.INSUFFICIENT_DATA
+    assert report.directions() == {f"{previous.group.value} → insufficient_data": 1}
     assert [item.domain for item in report.missing_data] == ["gap.example.com"]
     assert "2024-10" in report.missing_data[0].reason
-    assert "не хватает данных" in "\n".join(report.as_lines())
+    text = "\n".join(report.as_lines())
+    assert "изменений нет" not in text
+    assert change.as_line() in text
+    assert "из них не хватает данных 1" in text
+    assert report.missing_data[0].reason in text
+
+
+async def test_missing_months_first_verdict_and_repeat(db_session: AsyncSession) -> None:
+    """Первый вердикт с нехваткой месяцев после активации сохраняет группу."""
+    await seed_thresholds(db_session)
+    project = await _project(db_session, "first-gap.example.com")
+    await _series(db_session, project, growth=1.5)
+    version = await _ruleset(db_session, "2026-09-P13", baseline_months=3)
+    source = MetricSource.FIXTURE
+    status = select(Project.status).where(Project.id == project.id)
+    original_status = await db_session.scalar(status)
+    history = select(Verdict.__table__).order_by(Verdict.id)
+    assert (await db_session.execute(history)).all() == []
+
+    first = await preview(db_session, version.version, source=source, today=SETTLED)
+
+    await db_session.flush()
+    assert (await db_session.execute(history)).all() == []
+    assert await db_session.scalar(status) is original_status
+    assert first.total == 1
+    assert first.changes == ()
+    assert first.unchanged == 0
+    (change,) = first.first_time
+    assert change.domain == project.domain
+    assert change.before is None
+    assert change.after is Group.INSUFFICIENT_DATA
+    (missing,) = first.missing_data
+    assert missing.domain == project.domain
+    assert "2024-10" in missing.reason
+    text = "\n".join(first.as_lines())
+    assert "изменений нет" not in text
+    assert "нет вердикта → insufficient_data" in text
+    assert missing.reason in text
+
+    written = await recalc(db_session, version.version, source=source, today=SETTLED)
+    assert written.recalculated == written.total == first.total
+    assert tuple(written.skipped) == first.missing_data
+    (saved,) = (await db_session.execute(history)).all()
+    assert saved.project_id == project.id
+    assert saved.ruleset_id == version.id
+    assert saved.group is change.after
+    await activate(db_session, version.version)
+
+    repeated = await preview(db_session, version.version, source=source, today=SETTLED)
+
+    assert repeated.changes == ()
+    assert repeated.first_time == ()
+    assert repeated.unchanged == repeated.total == 1
+    assert repeated.missing_data == first.missing_data
+    assert "изменений нет" in "\n".join(repeated.as_lines())
+    await db_session.flush()
+    assert (await db_session.execute(history)).all() == [saved]
 
 
 async def test_directions_count_projects_and_are_stable(db_session: AsyncSession) -> None:

@@ -11,6 +11,8 @@ C16 (прерванный прогон сохраняет собранное), C
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -22,6 +24,8 @@ from ahrefs_cases.collect.ahrefs_transport import AhrefsUnavailableError
 from ahrefs_cases.collect.breaker import ConsecutiveFailureBreaker
 from ahrefs_cases.collect.endpoints import EndpointSpec
 from ahrefs_cases.collect.fixtures.provider import AhrefsFixture
+from ahrefs_cases.collect.fixtures.scenarios import ScenarioName
+from ahrefs_cases.collect.fixtures.table import ScenarioTable
 from ahrefs_cases.collect.provider import HistoryRequest, HistoryResult
 from ahrefs_cases.collect.run_journal import open_run, start_run, system_user
 from ahrefs_cases.collect.run_reaper import reap_stale_runs
@@ -29,6 +33,7 @@ from ahrefs_cases.collect.runner import collect_all
 from ahrefs_cases.intake.accept import accept
 from ahrefs_cases.intake.csv_source import parse_csv_text
 from ahrefs_cases.storage._enums import RunItemOutcome, RunStatus
+from ahrefs_cases.storage.models._base import Base
 from ahrefs_cases.storage.models.metric_point import MetricPoint
 from ahrefs_cases.storage.models.run import Run, RunItem
 
@@ -37,6 +42,34 @@ COLUMNS = (
     "work_volume,client,owner,publishable,target_mode,notes"
 )
 NOW = date(2026, 9, 15)
+
+
+@asynccontextmanager
+async def isolated_run_session(db_session: AsyncSession) -> AsyncIterator[AsyncSession]:
+    """Сохранить чекпойнты при сбое сбора и убрать все строки сценария после него."""
+    connection = await db_session.connection()
+
+    async def counts() -> dict[str, int]:
+        result: dict[str, int] = {}
+        for table in Base.metadata.sorted_tables:
+            statement = select(func.count()).select_from(table)
+            result[table.name] = (await connection.execute(statement)).scalar_one()
+        return result
+
+    before = await counts()
+    scenario = await connection.begin_nested()
+    try:
+        async with AsyncSession(
+            bind=connection,
+            expire_on_commit=False,
+            join_transaction_mode="create_savepoint",
+        ) as session:
+            yield session
+    finally:
+        assert scenario.is_active, "сбор закрыл транзакцию сценария"
+        await scenario.rollback()
+        assert connection.in_transaction(), "сбор закрыл внешнюю транзакцию фикстуры"
+        assert await counts() == before, "после сбора изменилось количество строк в таблицах"
 
 
 async def _load(session: AsyncSession, domains: list[str]) -> None:
@@ -51,7 +84,15 @@ class CountingFixture(AhrefsFixture):
     """Фикстура, считающая обращения: «запросов не было» доказывается числом."""
 
     def __init__(self) -> None:
-        super().__init__()
+        assignments = {
+            "empty.example.com": ScenarioName.EMPTY,
+            "d0.example.com": ScenarioName.STEADY_GROWTH,
+            "d1.example.com": ScenarioName.WEAK_GROWTH,
+            "d2.example.com": ScenarioName.DECLINE,
+            "d3.example.com": ScenarioName.SHORT_HISTORY,
+            "d4.example.com": ScenarioName.DATA_HOLE,
+        }
+        super().__init__(table=ScenarioTable(assignments=assignments))
         self.calls: list[str] = []
 
     async def fetch_history(self, spec: EndpointSpec, request: HistoryRequest) -> HistoryResult:
@@ -111,7 +152,6 @@ async def test_failure_outside_tasks_closes_the_run(
     Молча проглотить — соврать вызывающему успехом; не закрыть прогон —
     оставить строку в `running` навсегда вместе с её резервом units.
     """
-    await _load(db_session, ["d1.example.com"])
 
     async def boom(*_args: object, **_kwargs: object) -> int:
         message = "диск кончился"
@@ -119,12 +159,15 @@ async def test_failure_outside_tasks_closes_the_run(
 
     monkeypatch.setattr("ahrefs_cases.collect.run_journal.store_history", boom)
 
-    with pytest.raises(RuntimeError, match="диск кончился"):
-        await collect_all(db_session, AhrefsFixture(), now=NOW)
+    async with isolated_run_session(db_session) as session:
+        await _load(session, ["d1.example.com"])
+        with pytest.raises(RuntimeError, match="диск кончился"):
+            await collect_all(session, CountingFixture(), now=NOW)
 
-    run = (await db_session.execute(select(Run))).scalars().one()
-    assert run.status is RunStatus.FAILED
-    assert "RuntimeError" in run.error
+        run = (await session.execute(select(Run))).scalars().one()
+        assert run.status is RunStatus.FAILED
+        assert "RuntimeError" in run.error
+        assert "диск кончился" in run.error
 
 
 async def test_breaker_stops_the_run_and_saves_the_rest(
@@ -184,7 +227,6 @@ async def test_interrupted_run_keeps_what_it_collected(
     monkeypatch.setattr(config.ahrefs, "checkpoint_every", 1)
     monkeypatch.setattr(config.ahrefs, "max_parallel", 1)
     domains = [f"d{index}.example.com" for index in range(5)]
-    await _load(db_session, domains)
 
     real_store = __import__("ahrefs_cases.collect.series", fromlist=["store_history"]).store_history
     calls = {"n": 0}
@@ -198,17 +240,21 @@ async def test_interrupted_run_keeps_what_it_collected(
 
     monkeypatch.setattr("ahrefs_cases.collect.run_journal.store_history", store_twice_then_die)
 
-    with pytest.raises(RuntimeError):
-        await collect_all(db_session, AhrefsFixture(), now=NOW)
+    async with isolated_run_session(db_session) as session:
+        await _load(session, domains)
+        with pytest.raises(RuntimeError, match="база отвалилась"):
+            await collect_all(session, CountingFixture(), now=NOW)
 
-    saved = (await db_session.execute(select(func.count()).select_from(MetricPoint))).scalar_one()
-    assert saved > 0, "данные двух собранных доменов пропали — прогон стал чистой тратой"
+        saved = (await session.execute(select(func.count()).select_from(MetricPoint))).scalar_one()
+        assert saved > 0, "данные двух собранных доменов пропали — прогон стал чистой тратой"
+        stored = set(await session.scalars(select(MetricPoint.project_id).distinct()))
+        assert len(stored) == 2
 
-    monkeypatch.setattr("ahrefs_cases.collect.run_journal.store_history", real_store)
-    provider = CountingFixture()
-    await collect_all(db_session, provider, now=NOW)
+        monkeypatch.setattr("ahrefs_cases.collect.run_journal.store_history", real_store)
+        provider = CountingFixture()
+        await collect_all(session, provider, now=NOW)
 
-    assert len(provider.calls) == len(domains) - 2, "докупили не только недостающее"
+        assert len(provider.calls) == len(domains) - 2, "докупили не только недостающее"
 
 
 async def test_empty_domain_is_bought_once_more_then_remembered(
@@ -226,7 +272,10 @@ async def test_empty_domain_is_bought_once_more_then_remembered(
     молчания о собственной ошибке.
     """
     await _load(db_session, ["empty.example.com", "d1.example.com"])
-    await collect_all(db_session, AhrefsFixture(), now=NOW)
+    initial = CountingFixture()
+    first = await collect_all(db_session, initial, now=NOW)
+    assert sorted(initial.calls) == ["d1.example.com", "empty.example.com"]
+    assert (first.projects_ok, first.projects_skipped) == (1, 1)
 
     confirming = CountingFixture()
     await collect_all(db_session, confirming, now=NOW)
@@ -243,8 +292,12 @@ async def test_empty_memory_expires(
 ) -> None:
     """Обратная сторона C17: молодой домен когда-нибудь перестаёт быть молодым."""
     await _load(db_session, ["empty.example.com"])
-    await collect_all(db_session, AhrefsFixture(), now=NOW)
-    await collect_all(db_session, AhrefsFixture(), now=NOW)  # подтверждение пустоты
+    for _ in range(2):
+        checking = CountingFixture()
+        report = await collect_all(db_session, checking, now=NOW)
+        assert checking.calls == ["empty.example.com"]
+        assert report.projects_skipped == 1
+        assert report.units_spent == 0
     monkeypatch.setattr(config.ahrefs, "empty_retry_days", 0)
 
     provider = CountingFixture()

@@ -472,6 +472,53 @@ async def test_month_bought_into_the_window_after_the_verdict_stops_the_case(
     assert "точка А" in refused[0].detail
 
 
+async def test_one_visible_traffic_unit_stops_case_build(db_session: AsyncSession) -> None:
+    """Даже на миллионе разница в единицу видна в точке Б."""
+    ruleset = await _stored_ruleset(db_session, VERSION, active=True)
+    project = await _stored_project(db_session, "one-unit.example")
+    await _stored_verdict(
+        db_session, project, ruleset, Group.GOOD, values_b={"org_traffic": 1_000_000.0}
+    )
+    series = MATCHING_SERIES | dict.fromkeys(LAST_HALF, 1_000_001.0)
+    await _stored_points(db_session, project, series, source=MetricSource.FIXTURE)
+
+    report = await build_cases(db_session, source=MetricSource.FIXTURE)
+
+    assert report.by_outcome(CaseOutcome.BUILT) == []
+    (refused,) = report.by_outcome(CaseOutcome.VERDICT_MISMATCH)
+    assert refused.project_id == project.id
+    assert refused.case is None
+    assert "точка Б" in refused.detail
+    assert "org_traffic 1\u00a0000\u00a0000 против 1\u00a0000\u00a0001" in refused.detail
+
+
+@pytest.mark.parametrize(
+    "stored, fresh, expected",
+    [
+        (2000.4999, 2000.5, "2\u00a0000 против 2\u00a0001"),
+        (2000.1, 2000.49, None),
+        (2.15, 2.149999, "2,2 против 2,1"),
+        (2.11, 2.14, None),
+    ],
+)
+def test_traffic_check_uses_display_rounding(
+    stored: float, fresh: float, expected: str | None
+) -> None:
+    """Граница округления определяет расхождение и для целых, и для десятых."""
+    verdict = _verdict_view({"org_traffic": 1000.0}, {"org_traffic": stored})
+    traffic = MATCHING_SERIES | dict.fromkeys(LAST_HALF, fresh)
+    reason = numbers_mismatch(
+        _project(), verdict, {Metric.ORG_TRAFFIC: traffic}, Windows(), next_start=None
+    )
+
+    if expected is None:
+        assert reason is None
+    else:
+        assert reason is not None
+        assert "точка Б" in reason
+        assert f"org_traffic {expected}" in reason
+
+
 async def test_mismatch_advice_is_the_verdicts_own_rows(db_session: AsyncSession) -> None:
     """Совет у «вердикт не про эти данные» — пересчёт по рядам вердикта.
 

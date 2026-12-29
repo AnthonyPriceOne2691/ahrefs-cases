@@ -10,7 +10,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,7 +21,8 @@ from typing import Any
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ahrefs_cases.export.archive import packed_checksums
+from ahrefs_cases.cases.freshness import missing_publication_warning
+from ahrefs_cases.export.archive import _packed_pdfs
 from ahrefs_cases.storage.models import Case, CaseArtifact, MetricPoint, Project, RunItem, Verdict
 
 logger = logging.getLogger(__name__)
@@ -121,23 +124,58 @@ def remove_files(paths: Sequence[Path]) -> int:
     return removed
 
 
-async def holds_deleted_case(
-    session: AsyncSession, pack: Path, *, without: int | None = None
-) -> bool:
-    """Есть ли в пачке PDF, чьей sha256 нет ни у одного артефакта, — кейс
-    удалённого проекта. Имя кейс не опознаёт, содержимое — да (правило 18а).
+@dataclass(frozen=True, slots=True)
+class PackCheck:
+    """Число PDF и результат сверки с артефактами по одному чтению архива."""
 
-    `without` — спросить так, будто этого проекта уже нет. Нечитаемый архив —
-    «не знаю», и он отдаётся, как раньше.
-    """
-    sums = await asyncio.to_thread(packed_checksums, pack)
+    count: int | None
+    deleted: bool = False
+    publication_revoked: bool = False
+
+    @property
+    def unusable(self) -> bool:
+        return not self.count
+
+
+def _pack_contents(pack: Path) -> tuple[int | None, frozenset[str]]:
+    try:
+        pdfs = _packed_pdfs(pack)
+    except (RuntimeError, EOFError, ValueError, zlib.error) as exc:
+        # Зашифрованные записи и ошибки распаковки могут не дать BadZipFile.
+        logger.warning("pack_unreadable", extra={"path": str(pack), "error": str(exc)})
+        return None, frozenset()
+    if pdfs is None:
+        return None, frozenset()
+    return len(pdfs), frozenset(hashlib.sha256(pdf).hexdigest() for pdf in pdfs)
+
+
+async def check_pack(session: AsyncSession, pack: Path, *, without: int | None = None) -> PackCheck:
+    """Сверить PDF по содержимому. Без читаемых PDF выдача запрещена."""
+    count, sums = await asyncio.to_thread(_pack_contents, pack)
     if not sums:
-        return False
+        return PackCheck(count)
     stmt = (
-        select(CaseArtifact.checksum)
+        select(CaseArtifact.checksum, Case.anonymized, Project.publishable)
+        .select_from(CaseArtifact)
         .join(Case, Case.id == CaseArtifact.case_id)
+        .join(Project, Project.id == Case.project_id)
         .where(CaseArtifact.checksum.in_(sums))
     )
     if without is not None:
         stmt = stmt.where(Case.project_id != without)
-    return bool(sums - set((await session.execute(stmt)).scalars()))
+    # Одинаковый PDF бывает у нескольких кампаний. Проверяем каждую запись,
+    # даже если у другой кампании с той же суммой разрешение осталось.
+    found: set[str] = set()
+    revoked = False
+    for checksum, anonymized, publishable in (await session.execute(stmt)).all():
+        found.add(checksum)
+        if missing_publication_warning(anonymized=anonymized, publishable=publishable):
+            revoked = True
+    return PackCheck(count, deleted=bool(sums - found), publication_revoked=revoked)
+
+
+async def holds_deleted_case(
+    session: AsyncSession, pack: Path, *, without: int | None = None
+) -> bool:
+    """Предпросмотр удаления учитывает только подтверждённое исчезновение PDF."""
+    return (await check_pack(session, pack, without=without)).deleted
