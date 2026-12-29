@@ -54,7 +54,7 @@ def _check_page(page: boxes.PageBox, number: int) -> str:
     assert texts, number
     for box in texts:
         x1, y1, x2, y2 = _rect(box)
-        detail = (number, box.text, _rect(box), _rect(page))
+        detail = (number, _rect(box), _rect(page), box.text)
         assert left - EPSILON <= x1 < x2 <= right + EPSILON, detail
         assert top - EPSILON <= y1 < y2 <= bottom + EPSILON, detail
 
@@ -83,6 +83,8 @@ def test_long_names_fit_without_overlap(wide: bool) -> None:
     assert text.count(case.niche) >= 2
     assert case.client in text
     assert case.owner in text
+    screens = "ещё не загружены: снимите по ссылкам ниже и загрузите в карточку проекта"
+    assert "".join(screens.split()) in text
     assert "".join(NDA_WARNING.split()) in text
     assert "".join(case.geo_label.split()) in text
     for country in GEO.split(","):

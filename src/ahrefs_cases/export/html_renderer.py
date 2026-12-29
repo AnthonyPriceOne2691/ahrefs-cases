@@ -88,7 +88,9 @@ _LONG_WORDS = """<style>
   .brief-head__aside, .masthead__aside { flex-shrink: 0; }
   .brief-head__title, .masthead__title { line-height: 1.25; }
   .brief-table { table-layout: fixed; }
-  .brief-table__value, .narrative { overflow-wrap: anywhere; }
+  /* При pre-wrap пробел в конце перенесённой строки входит в ширину текста. */
+  .brief-table .brief-table__value { padding-right: 2mm; overflow-wrap: anywhere; }
+  .narrative { overflow-wrap: anywhere; }
 </style>
 """
 
