@@ -38,7 +38,13 @@ async def _selection(ids: list[int], *artifacts: CaseArtifact) -> list[tuple[str
     session = AsyncMock(spec=AsyncSession)
     result = Mock()
     result.all.return_value = [
-        (item, Case(id=item.case_id, project_id=100 + item.case_id)) for item in artifacts
+        (
+            item,
+            Case(id=item.case_id, project_id=100 + item.case_id, anonymized=False),
+            True,
+            "shop.example",
+        )
+        for item in artifacts
     ]
     session.execute.return_value = result
     app = FastAPI()

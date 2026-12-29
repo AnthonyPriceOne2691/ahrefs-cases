@@ -26,6 +26,15 @@ from ahrefs_cases.storage.models.case import Case
 from ahrefs_cases.storage.models.verdict import Verdict
 
 
+def missing_publication_warning(*, anonymized: bool, publishable: bool) -> bool:
+    """Публичную сборку нельзя выдавать после отзыва разрешения.
+
+    При обратном переходе предупреждение в прежнем файле выдаче не мешает.
+    Каждая версия сохраняет собственную пометку на момент сборки.
+    """
+    return not anonymized and not publishable
+
+
 def case_mismatch(case: Case, now: Verdict | None) -> str | None:
     """Почему файл больше не объясняет сегодняшнюю группу. `None` — объясняет.
 

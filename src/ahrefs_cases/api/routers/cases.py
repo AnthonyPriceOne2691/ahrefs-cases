@@ -34,7 +34,7 @@ from ahrefs_cases import config
 from ahrefs_cases.api.deps import SessionDep, require_right
 from ahrefs_cases.api.schemas import MAX_PAGE, CaseRow, PackView
 from ahrefs_cases.cases import store
-from ahrefs_cases.cases.freshness import case_mismatch
+from ahrefs_cases.cases.freshness import case_mismatch, missing_publication_warning
 from ahrefs_cases.classify.rulesets import active_ruleset
 from ahrefs_cases.export.archive import newest_pack
 from ahrefs_cases.export.pdf_renderer import unique_name
@@ -101,7 +101,7 @@ async def list_cases(
             project_id=case.project_id,
             domain=project.domain,
             version=case.version,
-            anonymized=case.anonymized,
+            anonymized=not project.publishable,
             status=case.status.value,
             created_at=case.created_at,
             filename=artifact.filename if artifact is not None else None,
@@ -263,6 +263,32 @@ def _verified_response(artifact: CaseArtifact) -> FileResponse:
         raise
 
 
+PUBLICATION_WARNING = "Проект стал непубличным. Пересоберите кейс: в файле нет предупреждения"
+
+
+async def _download_artifacts(
+    session: AsyncSession, wanted: Sequence[int], *, selection: bool
+) -> dict[int, CaseArtifact]:
+    """Одна сверка всех запрошенных версий до чтения файлов и создания ZIP."""
+    stmt = (
+        select(CaseArtifact, Case, Project.publishable, Project.domain)
+        .select_from(CaseArtifact)
+        .join(Case, Case.id == CaseArtifact.case_id)
+        .join(Project, Project.id == Case.project_id)
+        .where(CaseArtifact.case_id.in_(wanted))
+        .order_by(CaseArtifact.built_at.desc(), CaseArtifact.id.desc())
+    )
+    newest: dict[int, CaseArtifact] = {}
+    for artifact, case, publishable, domain in (await session.execute(stmt)).all():
+        if missing_publication_warning(anonymized=case.anonymized, publishable=publishable):
+            detail = PUBLICATION_WARNING
+            if selection:
+                detail = f"{domain} (проект №{case.project_id}). {detail}"
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+        newest.setdefault(case.id, artifact)
+    return newest
+
+
 MAX_SELECTION = 100
 SELECTION_NAME = "выборка-кейсов.zip"
 """Имя выборки у человека. На диске у каждой выборки своё имя — см. `_build`."""
@@ -289,20 +315,7 @@ async def download_selection(
     (см. `test_pack_word_does_not_become_a_case_id`).
     """
     wanted = list(dict.fromkeys(ids))
-    artifacts = (
-        await session.execute(
-            select(CaseArtifact, Case)
-            .join(Case, Case.id == CaseArtifact.case_id)
-            .where(CaseArtifact.case_id.in_(wanted))
-            .order_by(CaseArtifact.built_at.desc())
-        )
-    ).all()
-
-    # По одному свежему артефакту на кейс: пересборка добавляет строку, и без
-    # этого в архив уехали бы две версии одного кейса под одним именем.
-    newest: dict[int, CaseArtifact] = {}
-    for artifact, case in artifacts:
-        newest.setdefault(case.id, artifact)
+    newest = await _download_artifacts(session, wanted, selection=True)
 
     missing = [case_id for case_id in wanted if case_id not in newest]
     if missing:
@@ -355,17 +368,8 @@ async def download_selection(
 @router.get("/{case_id}/download")
 async def download_case(case_id: int, session: SessionDep) -> FileResponse:
     """Отдать файл кейса под тем именем, под которым он уйдёт клиенту."""
-    artifact = (
-        (
-            await session.execute(
-                select(CaseArtifact)
-                .where(CaseArtifact.case_id == case_id)
-                .order_by(CaseArtifact.built_at.desc())
-            )
-        )
-        .scalars()
-        .first()
-    )
+    artifacts = await _download_artifacts(session, [case_id], selection=False)
+    artifact = artifacts.get(case_id)
     if artifact is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"у кейса {case_id} нет артефакта"

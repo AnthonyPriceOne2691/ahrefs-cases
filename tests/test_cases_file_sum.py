@@ -61,8 +61,10 @@ async def _assert_clean(directory: Path) -> None:
 async def _download(url: str, *artifacts: CaseArtifact) -> Response:
     session = AsyncMock(spec=AsyncSession)
     result = Mock()
-    result.scalars.return_value.first.return_value = artifacts[0]
-    result.all.return_value = [(item, Case(id=item.case_id)) for item in artifacts]
+    result.all.return_value = [
+        (item, Case(id=item.case_id, project_id=item.case_id, anonymized=False), True, "sum.example")
+        for item in artifacts
+    ]
     session.execute.return_value = result
     app = FastAPI()
     app.include_router(cases.router)
