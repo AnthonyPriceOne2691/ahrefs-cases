@@ -17,7 +17,9 @@ from dataclasses import dataclass
 from datetime import date
 from itertools import combinations, pairwise
 from pathlib import Path
+from xml.etree import ElementTree
 
+import pytest
 from dateutil.relativedelta import relativedelta
 from tests.sheet_pages import sheet_pages
 
@@ -224,6 +226,233 @@ def test_case_with_two_charts_still_fits_one_page(tmp_path: Path) -> None:
     assert "Динамика позиций" in html
     assert sheet_pages(html) == 1
     assert rendered.pages > 1, "бриф идёт перед листом, документ не одностраничный"
+
+
+def _print_selected_case(
+    project_id: int, domain: str, traffic: tuple[int, ...], positions: tuple[int, ...]
+) -> tuple[str, bytes]:
+    """Собрать выбранный кейс и напечатать его целиком в памяти."""
+    months = _months(4, START)
+    project = _project(id=project_id, domain=domain, period_start=months[0], period_end=months[-1])
+    rows = {Metric.ORG_TRAFFIC: traffic, Metric.KW_TOP3: positions}
+
+    def point(index: int) -> Point:
+        return Point(
+            at=months[index],
+            values={metric: float(values[index]) for metric, values in rows.items()},
+            derived={},
+            months_used=1,
+        )
+
+    verdict = VerdictView(
+        group=Group.GOOD, ruleset_version="2026-09-A", point_a=point(0), point_b=point(-1)
+    )
+    series = {metric: dict(zip(months, values, strict=True)) for metric, values in rows.items()}
+    case = build_case(project, verdict, series)
+    assert case.domain == domain
+    assert case.shown.start == months[0]
+    assert case.shown.end == months[-1]
+    assert {item.subject: dict(item.points) for item in case.series} == {
+        metric.value: series[metric] for metric in rows
+    }
+
+    html = render_html(case)
+    assert domain in html
+    sheet = html.split("<!-- sheet -->", 1)[1]
+    drawings = re.findall(r"<svg\b.*?</svg>", sheet, re.DOTALL)
+    assert len(drawings) == 2
+    for drawing in drawings:
+        assert [box.body for box in _boxes(drawing) if box.size == 7.5] == [
+            "03.25",
+            "04.25",
+            "05.25",
+            "06.25",
+        ]
+
+    # Штатный загрузчик запрещает сеть. Без пути назначения PDF возвращается байтами.
+    document = pdf_renderer.HTML(string=html, url_fetcher=pdf_renderer._DenyNetwork()).render()
+    content = document.write_pdf(uncompressed_pdf=True)
+    assert len(document.pages) > 1
+    assert content.startswith(b"%PDF-")
+    assert content.rstrip().endswith(b"%%EOF")
+    return html, content
+
+
+def _printed_curves(content: bytes) -> set[tuple[float, ...]]:
+    """Высоты четырёх месячных узлов из векторных команд PDF.
+
+    Ореол и линия повторяют один путь. Множество сохраняет каждую различную
+    кривую, в том числе лишнюю, если она перешла из предыдущей печати.
+    """
+    paths = re.findall(
+        rb"(?<!\S)62(?:\.0+)?\s+([\d.]+)\s+m\s+160\.70*\s+([\d.]+)\s+l\s+"
+        rb"259\.30*\s+([\d.]+)\s+l\s+358(?:\.0+)?\s+([\d.]+)\s+l\b",
+        content,
+    )
+    return {tuple(float(value) for value in path) for path in paths}
+
+
+def test_second_pdf_keeps_only_selected_case_series_in_memory() -> None:
+    """Строка 51. Одинаковые даты двух кейсов не делают их ряды общими."""
+    first_html, first_pdf = _print_selected_case(
+        1, "first-series.example", (1200, 2400, 1800, 3000), (40, 80, 120, 160)
+    )
+    second_html, second_pdf = _print_selected_case(
+        2, "second-series.example", (4500, 2250, 9000, 7200), (90, 300, 120, 270)
+    )
+
+    assert "first-series.example" not in second_html
+    assert "second-series.example" not in first_html
+    first_sheet = first_html.split("<!-- sheet -->", 1)[1]
+    second_sheet = second_html.split("<!-- sheet -->", 1)[1]
+    assert [box.body for box in _boxes(first_sheet) if box.size == 10] == [
+        "1\u00a0200",
+        "3\u00a0000",
+        "40",
+        "160",
+    ]
+    assert [box.body for box in _boxes(second_sheet) if box.size == 10] == [
+        "4\u00a0500",
+        "7\u00a0200",
+        "90",
+        "270",
+    ]
+    assert "1\u00a0200" not in second_sheet
+    assert "3\u00a0000" not in second_sheet
+    assert first_pdf != second_pdf
+
+    # Контрольные координаты заданы независимо от функций построения графиков.
+    # Проверяем также внутренние месяцы, которые не подписаны числами на листе.
+    first_lines = _printed_curves(first_pdf)
+    second_lines = _printed_curves(second_pdf)
+    assert first_lines == {(123.6, 67.1, 95.4, 38.9), (144.7, 109.5, 74.2, 38.9)}
+    assert second_lines == {(109.5, 144.7, 38.9, 67.1), (137.7, 38.9, 123.6, 53.0)}
+    assert first_lines.isdisjoint(second_lines)
+
+
+def test_zero_axis() -> None:
+    """Нулевой ряд остаётся на базовой линии с единственным делением шкалы."""
+    months = _months(3, START)
+
+    def scale(svg: str) -> list[str]:
+        return [box.body for box in _boxes(svg) if box.size == 8 and box.right < 62]
+
+    zero = curves_svg([_series("org_traffic", [0.0, 0.0, 0.0], months)], period_start=START)
+    assert scale(zero) == ["0"]
+    assert zero.count('<line x1="62.0" y1="180.0" x2="358.0" y2="180.0"') == 1
+    assert 'd="M62.0,180.0 L210.0,180.0 L358.0,180.0" fill="none"' in zero
+
+    normal = curves_svg([_series("org_traffic", [0.0, 10.0, 20.0], months)], period_start=START)
+    assert scale(normal) == ["0", "10", "20"]
+    assert 'd="M62.0,180.0 L210.0,109.5 L358.0,38.9" fill="none"' in normal
+
+
+@pytest.mark.parametrize(
+    ("point_a", "point_b", "expected"),
+    [
+        pytest.param(0.0, 10.0, "M62.0,180.0 L210.0,38.9 L358.0,109.5", id="zero-a"),
+        pytest.param(5.0, 0.0, "M62.0,144.7 L210.0,38.9 L358.0,180.0", id="zero-b"),
+    ],
+)
+def test_zero_verdict_endpoint_overrides_positive_month(
+    point_a: float, point_b: float, expected: str
+) -> None:
+    """Нулевая точка вердикта остаётся на основании графика при ненулевом месяце."""
+    months = _months(3, START)
+    subject = "org_traffic"
+    svg = curves_svg(
+        [_series(subject, [5.0, 20.0, 10.0], months)],
+        period_start=START,
+        window_a=months[:1],
+        window_b=months[-1:],
+        point_a={subject: point_a},
+        point_b={subject: point_b},
+    )
+
+    # Координаты рассчитаны отдельно для шкалы с максимумом 20 и основанием y=180.
+    paths = ElementTree.fromstring(svg).findall("{*}path")
+    (stroke,) = [path for path in paths if path.get("stroke-width") == "2.4"]
+    assert stroke.get("d") == expected
+    (fill,) = [path for path in paths if path.get("fill") == f"url(#curve-fill-{subject})"]
+    assert fill.get("d") == f"{expected} L358.0,180.0 L62.0,180.0 Z"
+
+
+def test_zero_fill_belongs_to_first_drawable_series() -> None:
+    """Одиночное измерение пропускается, нулевой ряд сохраняет свою заливку."""
+    months = _months(3, START)
+    short = _series("org_traffic", [9000.0], months[:1])
+    zero = _series("kw_top3", [0.0, 0.0, 0.0], months)
+    other = _series(KW_TOP10, [0.0, 0.0, 0.0], months)
+    line = "M62.0,180.0 L210.0,180.0 L358.0,180.0"
+
+    for first, second in ((zero, other), (other, zero)):
+        svg = curves_svg([short, first, second], period_start=START)
+        root = ElementTree.fromstring(svg)
+        (gradient,) = root.findall(".//{*}linearGradient")
+        identifier = f"curve-fill-{first.subject}"
+        assert gradient.get("id") == identifier
+        stops = gradient.findall("{*}stop")
+        assert [stop.get("offset") for stop in stops] == ["0%", "100%"]
+        assert [stop.get("stop-opacity") for stop in stops] == ["1", "1"]
+        assert stops[0].get("stop-color") == SUBJECT_COLORS[first.subject]
+        (paper, *_) = root.findall("{*}rect")
+        assert stops[1].get("stop-color") == paper.attrib["fill"]
+
+        paths = root.findall("{*}path")
+        (fill,) = [path for path in paths if path.get("fill", "").startswith("url(")]
+        assert fill.get("fill") == f"url(#{identifier})"
+        assert fill.get("opacity") == "0.55"
+        assert fill.get("d") == f"{line} L358.0,180.0 L62.0,180.0 Z"
+        strokes = [path for path in paths if path.get("stroke-width") == "2.4"]
+        assert [path.get("d") for path in strokes] == [line, line]
+        assert [path.get("stroke") for path in strokes] == [
+            SUBJECT_COLORS[first.subject],
+            SUBJECT_COLORS[second.subject],
+        ]
+        assert paths.index(fill) < paths.index(strokes[0])
+        assert [box.body for box in _boxes(svg) if box.size == 8 and box.right < 62] == ["0"]
+
+
+def test_curve_gradient_is_strictly_vertical() -> None:
+    """Градиент идёт сверху вниз без горизонтального смещения."""
+    series = _series("org_traffic", [5.0, 20.0, 10.0], _months(3, START))
+    root = ElementTree.fromstring(curves_svg([series], period_start=START))
+    (gradient,) = root.findall("{*}defs/{*}linearGradient")
+    assert gradient.get("id") == "curve-fill-org_traffic"
+    assert gradient.attrib["x1"] == gradient.attrib["x2"]
+    assert gradient.attrib["y1"] == "0"
+    assert gradient.attrib["y2"] == "1"
+    paths = root.findall("{*}path")
+    (fill,) = [path for path in paths if path.get("fill", "").startswith("url(")]
+    assert fill.get("fill") == "url(#curve-fill-org_traffic)"
+
+
+def test_gradient_closes_at_fractional_right_edge() -> None:
+    """Правая граница заливки сохраняет дробную координату последнего измерения."""
+    months = _months(4, START)
+    first = _series(KW_TOP10, [5.0, 20.0, 10.0], months[:3])
+    second = _series("kw_top3", [1.0, 2.0, 3.0, 4.0], months)
+    root = ElementTree.fromstring(curves_svg([first, second], period_start=START))
+    paths = root.findall("{*}path")
+    (fill,) = [path for path in paths if path.get("fill", "").startswith("url(")]
+    assert fill.get("fill") == f"url(#curve-fill-{KW_TOP10})"
+
+    # На общей оси четырёх месяцев третья точка имеет x = 62 + 296 * 2 / 3.
+    line = "M62.0,144.7 L160.7,38.9 L259.3,109.5"
+    strokes = [path for path in paths if path.get("stroke-width") == "2.4"]
+    assert strokes[0].get("d") == line
+    assert fill.get("d") == f"{line} L259.3,180.0 L62.0,180.0 Z"
+
+
+def test_gradient_closes_at_the_measured_edges_of_the_first_curve() -> None:
+    months = _months(5, START)
+    first = _series(KW_TOP10, [0.0, 20.0, 0.0], months[1:4])
+    second = _series("kw_top3", [0.0, 0.0, 5.0, 0.0, 0.0], months)
+    root = ElementTree.fromstring(curves_svg([first, second], period_start=START))
+    paths = root.findall("{*}path")
+    (fill,) = [path for path in paths if path.get("fill", "").startswith("url(")]
+    assert fill.get("fill") == f"url(#curve-fill-{KW_TOP10})"
+    assert fill.get("d") == "M136.0,180.0 L210.0,38.9 L284.0,180.0 L284.0,180.0 L136.0,180.0 Z"
 
 
 def test_svg_is_deterministic() -> None:

@@ -18,8 +18,11 @@ import csv
 import hashlib
 import io
 import logging
+import os
 import shutil
-from collections.abc import Sequence
+import tempfile
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -114,6 +117,24 @@ def failed_lines(failed: Sequence[SkippedCase]) -> list[str]:
     return [f"  не собран {item.domain}: {item.reason}" for item in failed]
 
 
+@contextmanager
+def _atomic_archive(target: Path) -> Iterator[Path]:
+    """До закрытия архива читатели видят прежний файл или отсутствие пачки.
+
+    Временный файл лежит на том же томе и не попадает под поиск `*.zip`.
+    Замена имени сохраняет прежнее содержимое для уже открытых файлов.
+    """
+    handle, name = tempfile.mkstemp(dir=target.parent, prefix=".pack-", suffix=".tmp")
+    staged = Path(name)
+    try:
+        os.close(handle)
+        yield staged
+        staged.replace(target)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
+
+
 def pack(
     cases: Sequence[ToPack],
     *,
@@ -160,7 +181,10 @@ def pack(
         raise EmptyArchiveError(message, failed)
 
     archive_path = target_dir / (name or _default_name())
-    with ZipFile(archive_path, "w", compression=ZIP_DEFLATED) as bundle:
+    with (
+        _atomic_archive(archive_path) as staged,
+        ZipFile(staged, "w", compression=ZIP_DEFLATED) as bundle,
+    ):
         for item in packed:
             bundle.write(item.path, arcname=item.arcname)
         bundle.writestr(MANIFEST_NAME, manifest(packed))
@@ -271,11 +295,11 @@ def keep_run_pack(directory: Path, run_id: int, before: PackStamp | None) -> Kep
     source = after[0]
     target = directory / RUN_PACKS / str(run_id) / f"{source.stem}-прогон-{run_id}.zip"
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, target)
-    # Число кейсов — рядом с путём: кнопка в журнале говорит, сколько файлов
-    # придёт, и «54 проекта» строки сборки перестаёт читаться как «54 кейса».
-    with ZipFile(target) as bundle:
-        cases = sum(1 for name in bundle.namelist() if name.lower().endswith(".pdf"))
+    with _atomic_archive(target) as staged:
+        shutil.copy2(source, staged)
+        # Состав читаем до замены, чтобы ошибка открытия сохранила прежнюю копию.
+        with ZipFile(staged) as bundle:
+            cases = sum(1 for name in bundle.namelist() if name.lower().endswith(".pdf"))
     return KeptPack(path=target.relative_to(directory).as_posix(), cases=cases)
 
 

@@ -11,12 +11,14 @@ cp1251 и с точкой с запятой. Требовать от отдел�
 from __future__ import annotations
 
 import csv
+import io
+from collections.abc import Iterator
 from pathlib import Path
 
 import chardet
 
 from ahrefs_cases.intake.rejections import UnfitSourceError
-from ahrefs_cases.intake.rows import RawTable, table_from_matrix
+from ahrefs_cases.intake.rows import RawTable, table_from_records
 
 _FALLBACK_ENCODINGS = ("utf-8-sig", "cp1251", "latin-1")
 """Порядок значим. `latin-1` последний и декодирует что угодно: он существует,
@@ -56,13 +58,22 @@ def parse_csv_text(text: str, origin: str, where: str = "") -> RawTable:
         )
     delimiter = _sniff_delimiter(text)
     try:
-        matrix = list(csv.reader(text.splitlines(), delimiter=delimiter))
+        return table_from_records(origin, _csv_records(text, delimiter), where=where)
     except csv.Error as exc:
         raise UnfitSourceError(
             f"не читается как CSV ({exc}): похоже, это не текстовая таблица. "
             "Сохраните список как CSV или XLSX."
         ) from exc
-    return table_from_matrix(origin, matrix, where=where)
+
+
+def _csv_records(text: str, delimiter: str) -> Iterator[tuple[int, list[str]]]:
+    """Сохраняем LF и CRLF в кавычках и номер первой строки каждой записи."""
+    with io.StringIO(text, newline="") as stream:
+        reader = csv.reader(stream, delimiter=delimiter)
+        start = 1
+        for cells in reader:
+            yield start, cells
+            start = reader.line_num + 1
 
 
 def decode(data: bytes) -> str:
