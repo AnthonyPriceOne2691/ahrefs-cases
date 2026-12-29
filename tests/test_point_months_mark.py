@@ -14,6 +14,7 @@ from tests.test_card_pdf_fill import _print_html
 from tests.test_cases_charts import _project
 
 from ahrefs_cases.api.routers import projects
+from ahrefs_cases.cases import builder
 from ahrefs_cases.cases.builder import VerdictFormatError, VerdictView, build_case
 from ahrefs_cases.cases.freshness import case_mismatch
 from ahrefs_cases.classify.points import Point, point_a, point_b
@@ -113,6 +114,29 @@ def test_other_metrics_do_not_move_traffic_mark_to_missing_january() -> None:
     assert a.get(Metric.REFDOMAINS) == 15.0
     assert a.months == (FEB,)
     assert projects._window(_point_json(a), forward=True) == [FEB]
+
+
+def test_keywords_total_preserves_actual_months_of_point_a() -> None:
+    series = {
+        TRAFFIC: {FEB: 100.0},
+        Metric.KW_TOP3: {FEB: 3.0},
+        Metric.KW_TOP4_10: {FEB: 7.0},
+        Metric.KW_TOP11_20: {FEB: 10.0},
+        Metric.KW_TOP21_50: {FEB: 20.0},
+        Metric.KW_TOP51_PLUS: {FEB: 60.0},
+    }
+    original = point_a(series, JAN, Windows(point_a_months=2))
+    enriched = builder._with_keywords_total(original)
+
+    assert enriched.derived[builder.KW_TOTAL] == 100.0
+    assert enriched.derived[builder.KW_TOP10] == 10.0
+    assert builder.KW_TOTAL not in original.derived
+    assert enriched.values == original.values
+    assert enriched.at == JAN
+    assert enriched.months_used == 1
+    assert enriched.months == (FEB,)
+    assert enriched.window(forward=True) == (FEB,)
+    assert projects._window(_point_json(enriched), forward=True) == [FEB]
 
 
 def test_without_traffic_only_measured_months_are_retained() -> None:
