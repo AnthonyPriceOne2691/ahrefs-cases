@@ -20,7 +20,7 @@ import tempfile
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import anyio.to_thread
@@ -194,17 +194,18 @@ async def pack_state(session: SessionDep) -> PackView:
     if check.unusable:
         return PackView(exists=False, note=warning or "соберите пачку кейсов заново")
     stat = await anyio.to_thread.run_sync(path.stat)
+    outdated: Literal["publication_revoked", "project_deleted"] | None = None
+    if check.publication_revoked:
+        outdated = "publication_revoked"
+    elif check.deleted:
+        outdated = "project_deleted"
     return PackView(
         exists=True,
         filename=path.name,
         size_bytes=stat.st_size,
         built_at=datetime.fromtimestamp(stat.st_mtime, tz=UTC),
         note=warning or "архив собран последней сборкой кейсов",
-        outdated=(
-            "publication_revoked"
-            if check.publication_revoked
-            else "project_deleted" if check.deleted else None
-        ),
+        outdated=outdated,
     )
 
 
