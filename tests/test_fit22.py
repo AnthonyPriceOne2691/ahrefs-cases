@@ -252,8 +252,16 @@ def test_unknown_months_and_coverage_are_not_assumed_zero() -> None:
         classify_row(row, thresholds, _COMPLETE)
     with pytest.raises(ValueError, match=r"^П01 MISSING_COVERAGE$"):
         compare((row,), thresholds, coverage={})
-    with pytest.raises(ValueError, match=r"^INVALID_GAP$"):
+    with pytest.raises(ValueError, match=r"^FitCoverage\.max_gap_months: INVALID_GAP$"):
         FitCoverage(-1, None)
+
+
+def test_missing_decisive_reason_reports_operation() -> None:
+    from ahrefs_cases.classify.decision import Decision
+    from ahrefs_cases.classify.fit22 import _reason_code
+
+    with pytest.raises(ValueError, match=r"^fit22\._reason_code: MISSING_DECISIVE_REASON$"):
+        _reason_code(Decision(group=Group.POOR, score=0.0))
 
 
 def test_all_22_projects_keep_their_own_rating_and_coverage() -> None:
@@ -354,9 +362,9 @@ def test_rank_thresholds_uses_actual_current_values_between_or_beyond_grid_point
 def test_rank_thresholds_rejects_empty_duplicate_and_uncovered_samples() -> None:
     rules = _current_thresholds()
     row = _calibration_row(1, 14_600, Group.GOOD)
-    with pytest.raises(ValueError, match=r"^EMPTY_TABLE$"):
+    with pytest.raises(ValueError, match=r"^fit22\.rank_thresholds: EMPTY_TABLE$"):
         rank_thresholds((), rules, coverage={})
-    with pytest.raises(ValueError, match=r"^DUPLICATE_CODE$"):
+    with pytest.raises(ValueError, match=r"^fit22\.rank_thresholds: DUPLICATE_CODE$"):
         rank_thresholds((row, row), rules, coverage={row.code: _COMPLETE})
     with pytest.raises(ValueError, match=r"^П01 MISSING_COVERAGE$"):
         rank_thresholds((row,), rules, coverage={})

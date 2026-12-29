@@ -201,7 +201,7 @@ class FitCoverage:
 
     def __post_init__(self) -> None:
         if self.max_gap_months < 0:
-            raise ValueError("INVALID_GAP")
+            raise ValueError("FitCoverage.max_gap_months: INVALID_GAP")
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,7 +246,7 @@ def _reason_code(decision: Decision) -> str:
         return failed[0].subject
     if decisive:
         return decisive[0].subject
-    raise ValueError("MISSING_DECISIVE_REASON")
+    raise ValueError("fit22._reason_code: MISSING_DECISIVE_REASON")
 
 
 def classify_row(row: FitRow, thresholds: Thresholds, coverage: FitCoverage) -> FitResult:
@@ -329,9 +329,9 @@ def rank_thresholds(
     """
     sample = tuple(rows)
     if not sample:
-        raise ValueError("EMPTY_TABLE")
+        raise ValueError("fit22.rank_thresholds: EMPTY_TABLE")
     if len({row.code for row in sample}) != len(sample):
-        raise ValueError("DUPLICATE_CODE")
+        raise ValueError("fit22.rank_thresholds: DUPLICATE_CODE")
     current_good = Decimal(str(thresholds.good.org_traffic.growth_pct_min))
     current_medium = Decimal(str(thresholds.medium.org_traffic.growth_pct_min))
     current_support = thresholds.good.supporting_required
