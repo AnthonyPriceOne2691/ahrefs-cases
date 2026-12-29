@@ -29,6 +29,8 @@ class RawRow:
     values: Mapping[str, str]
     extra_cells: tuple[int, ...] = ()
     """Номера заполненных ячеек правее последнего заголовка, начиная с единицы."""
+    uncached_formulas: tuple[tuple[str, str], ...] = ()
+    """Поле и адрес каждой формулы Excel без сохранённого значения."""
 
     def get(self, column: str) -> str:
         """Значение колонки без окружающих пробелов; нет колонки — пустая строка.
@@ -44,7 +46,11 @@ class RawRow:
         Excel охотно отдаёт сотню пустых строк после данных. Считать их
         отклонёнными значило бы утопить настоящие семь отказов в отчёте.
         """
-        return not self.extra_cells and not any(value.strip() for value in self.values.values())
+        return (
+            not self.extra_cells
+            and not self.uncached_formulas
+            and not any(value.strip() for value in self.values.values())
+        )
 
 
 @dataclass(frozen=True, slots=True)

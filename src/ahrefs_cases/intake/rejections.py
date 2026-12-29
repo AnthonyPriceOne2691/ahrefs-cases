@@ -36,6 +36,9 @@ class RejectReason(StrEnum):
     BAD_LINK = "bad_link"
     """Ссылка на папку проекта — не https на Google Drive. Только замечание: поле брифа."""
 
+    FORMULA_WITHOUT_VALUE = "formula_without_value"
+    """Excel не сохранил результат формулы. Адрес ячейки указан в сообщении."""
+
     EXTRA_CELLS = "extra_cells"
     """Заполненные ячейки за пределами шапки. Замечание к принятой строке."""
 

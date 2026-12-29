@@ -212,6 +212,22 @@ def _clip(name: str) -> str:
     return name if len(name) <= _SEEN_WIDTH else f"{name[:_SEEN_WIDTH]}…"
 
 
+def _report_formulas(
+    row: RawRow, rejections: list[Rejection], notices: list[Notice]
+) -> None:
+    """Сохраняем адрес и у отклонённой строки, замечания которой отчёт скрывает."""
+    for field, address in row.uncached_formulas:
+        detail = (
+            f"{address} — формула без сохранённого значения. "
+            "Пересчитайте и сохраните книгу в Excel."
+        )
+        reason = RejectReason.FORMULA_WITHOUT_VALUE
+        if rejections:
+            rejections.append(Rejection(row.row_no, field, reason, detail))
+        else:
+            notices.append(Notice(row.row_no, field, reason, detail))
+
+
 def validate_row(row: RawRow) -> tuple[ProjectDraft | None, list[Rejection], list[Notice]]:
     """Строка → черновик, её отказы (все сразу) и замечания к принятой строке."""
     rejections = [
@@ -232,6 +248,14 @@ def validate_row(row: RawRow) -> tuple[ProjectDraft | None, list[Rejection], lis
     work_volume = _parse_volume(row, notices)
     brief = parse_brief(row, notices)
     geo = _parse_geo(row, rejections)
+    if row.uncached_formulas:
+        _report_formulas(row, rejections, notices)
+        formula_fields = {field for field, _ in row.uncached_formulas}
+        rejections = [
+            item
+            for item in rejections
+            if item.reason is not RejectReason.MISSING_FIELD or item.field not in formula_fields
+        ]
 
     if rejections or domain is None or period is None or target_mode is None:
         return None, rejections, notices
