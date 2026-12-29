@@ -24,7 +24,7 @@ from ahrefs_cases.collect.response_guard import (
     require_rows,
     warn_if_shallower_than_asked,
 )
-from ahrefs_cases.storage._enums import TargetMode
+from ahrefs_cases.storage._enums import Metric, TargetMode
 
 REQUEST = HistoryRequest(
     target="example.com",
@@ -90,6 +90,39 @@ async def test_wrong_field_names_are_caught() -> None:
     async with _client(handler) as client:
         with pytest.raises(AhrefsResponseError, match="не разобрано"):
             await AhrefsLive(AhrefsTransport(client)).fetch_history(METRICS_HISTORY, REQUEST)
+
+
+async def test_conflicting_month_is_rejected_before_storage() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        rows = [
+            {"date": "2025-01-01", "org_traffic": 0},
+            {"date": "2025-01-15", "org_traffic": 10},
+        ]
+        return httpx.Response(200, json={"metrics": rows})
+
+    async with _client(handler) as client:
+        with pytest.raises(AhrefsResponseError, match="2025-01") as error:
+            await AhrefsLive(AhrefsTransport(client)).fetch_history(METRICS_HISTORY, REQUEST)
+
+    assert "org_traffic" in str(error.value)
+
+
+async def test_equal_monthly_values_merge_without_combining_years() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        rows = [
+            {"date": "2025-01-15", "org_traffic": 0},
+            {"date": "2025-01-01", "org_traffic": 0},
+            {"date": "2026-01-15", "org_traffic": 20},
+        ]
+        return httpx.Response(200, json={"metrics": rows})
+
+    async with _client(handler) as client:
+        result = await AhrefsLive(AhrefsTransport(client)).fetch_history(METRICS_HISTORY, REQUEST)
+
+    assert [(point.at, point.values[Metric.ORG_TRAFFIC]) for point in result.points] == [
+        (date(2025, 1, 1), 0.0),
+        (date(2026, 1, 1), 20.0),
+    ]
 
 
 async def test_quota_without_keys_is_unknown_not_zero() -> None:

@@ -88,6 +88,25 @@ def test_scenario_maps_to_group(scenario: ScenarioName, expected: Group, why: st
     )
 
 
+def test_neutral_thresholds_keep_groups() -> None:
+    """Нейтральная версия без явных умолчаний сохраняет группы всех эталонных сценариев."""
+    thresholds = load_seed()
+    original = thresholds.model_dump()
+    restored = Thresholds.model_validate(thresholds.model_dump(exclude_defaults=True))
+    assert restored.model_dump() == original
+
+    assert len({scenario for scenario, _, _ in EXPECTED}) == 6
+    for scenario, expected, why in EXPECTED:
+        series = _series(scenario)
+        start = _period_start(series)
+        group = _decide(series, restored, start)
+        assert group is expected, (
+            f"{scenario.value}: ожидали {expected.value} ({why}), вышло {group.value}"
+        )
+
+    assert restored.model_dump() == original
+
+
 def test_weak_growth_sits_on_the_threshold() -> None:
     """D14, находка вместо соответствия: «слабый рост» балансирует на пороге.
 

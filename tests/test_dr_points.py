@@ -13,11 +13,13 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 from ahrefs_cases.api.routers import projects as projects_router
 from ahrefs_cases.cases import highlights as highlights_module
 from ahrefs_cases.cases import narrative as narrative_module
 from ahrefs_cases.cases import store as store_module
-from ahrefs_cases.cases.format import growth, rating_points
+from ahrefs_cases.cases.format import growth, number, percent, rating_points
 from ahrefs_cases.cases.model import CaseData, Change, Period
 from ahrefs_cases.classify.deltas import Delta
 from ahrefs_cases.cli import case_commands
@@ -166,6 +168,75 @@ def test_no_base_and_no_growth_is_a_dash_not_from_zero() -> None:
     assert growth(flat) == "—"
     assert growth(_change("kw_top3", 0.0, 3.0)) == "с нуля"
     assert '<td class="cell-num down">—</td>' in render_html(_case(flat))
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        (1.0, 124.0, f"+12{NBSP}300{NBSP}%"),
+        (10000.0, 9996.0, f"0{NBSP}%"),
+        (10000.0, 10004.0, f"0{NBSP}%"),
+        (100.0, 100.0, f"0{NBSP}%"),
+    ],
+)
+def test_percent_matches_card_and_print_table(before: float, after: float, expected: str) -> None:
+    """№2360. Одинаковые проценты в карточке и таблице печатного листа."""
+    change = _change("refdomains", before, after)
+    verdict = Verdict(
+        point_a={"values": {"refdomains": before}},
+        point_b={"values": {"refdomains": after}},
+    )
+    (row,) = projects_router._comparison(verdict)
+    assert row.shown_growth == expected
+    assert percent(change.pct) == expected
+    sheet = render_html(_case(change)).split("<!-- sheet -->", 1)[1]
+    assert f">{expected}</td>" in sheet
+
+
+@pytest.mark.parametrize(
+    ("subject", "before", "after", "expected"),
+    [
+        ("dr", 40.0, 40.4, f"0{NBSP}пунктов"),
+        ("refdomains", 10000.0, 10004.0, f"0{NBSP}%"),
+    ],
+)
+def test_printed_zero_stays_in_table_but_leaves_growth_list(
+    subject: str, before: float, after: float, expected: str
+) -> None:
+    """№2360. Нулевой результат остаётся в сравнении и исключается из перечня роста."""
+    change = _change(subject, before, after)
+    case = _case(change)
+    rows = {row.label: row.value for section in brief_sections(case) for row in section.rows}
+    assert rows["Процент роста показателей"] == f"органический трафик +160{NBSP}%"
+    verdict = Verdict(
+        point_a={"values": {subject: before}},
+        point_b={"values": {subject: after}},
+    )
+    (row,) = projects_router._comparison(verdict)
+    assert row.shown_growth == expected
+    sheet = render_html(case).split("<!-- sheet -->", 1)[1]
+    assert f">{expected}</td>" in sheet
+
+
+def test_growth_list_preserves_visible_changes_and_zero_base() -> None:
+    """№2360. Сохраняются рост с нуля, десятые, группировка тысяч и пункты DR."""
+    case = _case(
+        _change("kw_top3", 0.0, 3.0),
+        _change("refdomains", 1.0, 124.0),
+        _change("org_cost", 100.0, 101.2),
+        _change("dr", 40.0, 41.0),
+    )
+    rows = {row.label: row.value for section in brief_sections(case) for row in section.rows}
+    assert rows["Процент роста показателей"] == (
+        f"органический трафик +160{NBSP}%; ключи в топ-3 с нуля; "
+        f"ссылающиеся домены +12{NBSP}300{NBSP}%; "
+        f"стоимость трафика,{NBSP}$ +1,2{NBSP}%; Domain Rating +1{NBSP}пункт"
+    )
+    assert number(0.04) == "0,0"
+    assert percent(0.05) == f"+0,1{NBSP}%"
+    assert percent(-0.05) == f"-0,1{NBSP}%"
+    assert percent(9.99) == f"+10,0{NBSP}%"
+    assert percent(999.6) == f"+1{NBSP}000{NBSP}%"
 
 
 def test_console_preview_prints_the_case_line() -> None:

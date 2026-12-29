@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ahrefs_cases.classify import coverage as coverage_module
 from ahrefs_cases.classify import points as points_module
 from ahrefs_cases.classify import series as series_module
-from ahrefs_cases.classify.decision import EndFacts
+from ahrefs_cases.classify.decision import EndFacts, Reason
 from ahrefs_cases.classify.deltas import between
 from ahrefs_cases.classify.rules import Decision, Evidence, decide
 from ahrefs_cases.classify.rulesets import active_ruleset, thresholds_of
@@ -65,6 +65,8 @@ class Computed:
     """
 
     decision: Decision
+    period_start: date
+    period_end: date
     point_a: points_module.Point
     point_b: points_module.Point
     months: tuple[date, ...]
@@ -98,7 +100,8 @@ async def compute_verdict(
     """
     thresholds = thresholds_of(ruleset)
     windows = thresholds.windows
-    series = await series_module.load_series(session, project.id, source)
+    conflicts: set[tuple[Metric, date]] = set()
+    series = await series_module.load_series(session, project.id, source, conflicts=conflicts)
 
     next_start = await next_campaign_start(session, project)
     after_end = windows.point_b_after_end_months
@@ -148,14 +151,33 @@ async def compute_verdict(
             else "",
         ),
     )
+    if conflicts:
+        decision = _conflicting_history(conflicts)
     return Computed(
         decision=decision,
+        period_start=project.period_start,
+        period_end=project.period_end,
         point_a=point_a,
         point_b=point_b,
         months=tuple(months),
         gap=gap,
         source=source,
     )
+
+
+def _conflicting_history(conflicts: set[tuple[Metric, date]]) -> Decision:
+    """По противоречивым значениям нельзя подтвердить группу проекта."""
+    reasons = [
+        Reason(
+            subject="monthly_value_conflict",
+            fact=None,
+            threshold=None,
+            passed=False,
+            note=f"Разные значения метрики {metric.value} за месяц {month:%Y-%m}",
+        )
+        for metric, month in sorted(conflicts, key=lambda item: (item[1], item[0].value))
+    ]
+    return Decision(group=Group.INSUFFICIENT_DATA, score=0.0, reasons=reasons)
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,7 +275,11 @@ async def store(
         "ruleset_id": ruleset.id,
         "group": decision.group,
         "score": decision.score,
-        "reasons": {"checks": decision.reasons_json(), "sort_key": decision.sort_key},
+        "reasons": {
+            "checks": decision.reasons_json(),
+            "sort_key": decision.sort_key,
+            "work_period": [computed.period_start.isoformat(), computed.period_end.isoformat()],
+        },
         "point_a": _point_json(computed.point_a),
         "point_b": _point_json(computed.point_b),
         "source": computed.source,
@@ -273,8 +299,19 @@ async def store(
             "decided_at": func.now(),
         },
     )
-    await session.execute(stmt)
+    await session.scalars(stmt.returning(Verdict), execution_options={"populate_existing": True})
     project.status = ProjectStatus.CLASSIFIED
+
+
+def period_note(project: Project, verdict: Verdict | None) -> str | None:
+    """Сверить даты работ, независимо от сдвига окон измерения и даты загрузки."""
+    if verdict is None:
+        return None
+    stored = verdict.reasons.get("work_period")
+    current = [project.period_start.isoformat(), project.period_end.isoformat()]
+    legacy_changed = verdict.reasons.get("period_changed") is True
+    changed = legacy_changed if stored is None else stored != current
+    return "посчитано по прежнему периоду" if changed else None
 
 
 def source_mismatch(stored: MetricSource | None, shown: MetricSource) -> str | None:
@@ -299,9 +336,12 @@ def source_mismatch(stored: MetricSource | None, shown: MetricSource) -> str | N
 
 
 def _point_json(point: points_module.Point) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "at": point.at.isoformat(),
         "months_used": point.months_used,
         "values": {metric.value: value for metric, value in point.values.items()},
         "derived": dict(point.derived),
     }
+    if point.months is not None:
+        payload["months"] = [month.isoformat() for month in point.months]
+    return payload

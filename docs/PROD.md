@@ -74,9 +74,10 @@ cd /srv/ahrefs-cases
 BACKUP_DIR=/srv/backups/ahrefs-cases scripts/backup.sh   # перед обновлением — всегда
 git pull --ff-only
 docker compose build
-docker compose up -d        # migrate отработает раньше api: так устроен depends_on
+docker compose up -d        # migrate отработает раньше api: схема, затем роль приложения
 docker compose ps           # api healthy, worker и web Up, migrate Exited (0)
 curl -s http://127.0.0.1:8091/api/health   # status ok; migration — голова alembic
+scripts/isolation_check.sh  # «не прошло 0» — ниже, «Изоляция»
 ```
 
 Простой — время пересборки, минуты. Сборка идёт на самой машине: ресурсов на
@@ -92,7 +93,9 @@ curl -s http://127.0.0.1:8091/api/health   # status ok; migration — голов
 
 | Переменная | Что | Заметка |
 |---|---|---|
-| `POSTGRES_PASSWORD` | пароль базы | **только hex** (`openssl rand -hex 24`): он вставляется в DSN, и `@/:` его ломают. Правкой файла не меняется — база помнит пароль с первого запуска |
+| `POSTGRES_PASSWORD` | пароль владельца базы `cases` | **только hex** (`openssl rand -hex 24`): он вставляется в DSN, и `@/:` его ломают. Нужен базе и `migrate`, приложение его не видит. Правкой файла не меняется — база помнит пароль с первого запуска |
+| `APP_DB_PASSWORD` | пароль роли приложения `cases_app` | только hex, от 32 знаков (`openssl rand -hex 24`). Меняется правкой файла и `docker compose up -d`: роль и права заново выдаёт `migrate` |
+| `REDIS_PASSWORD` | пароль очереди | только hex (`openssl rand -hex 24`): он вставляется в адрес Redis. Меняется правкой файла и `docker compose up -d` |
 | `JWT_SECRET` | подпись токенов входа | `openssl rand -hex 32`. Смена разлогинивает всех |
 | `WEB_PORT` | `8091` | порт на петле; `WEB_BIND` по умолчанию `127.0.0.1` |
 | `LOG_FORMAT` | `json` | поля `run_id` и прочие из `extra` видны в логах |
@@ -103,8 +106,11 @@ curl -s http://127.0.0.1:8091/api/health   # status ok; migration — голов
 | `OFFSITE_PASSPHRASE` | пароль шифрования внешней копии | `openssl rand -hex 32`; **копия — у владельца в менеджере паролей**: без неё внешняя копия не расшифруется |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | куда слать алерты | пара; не задана — алерт печатается в журнал с пометкой «НЕ отправлен» |
 
-Всё из `.env` доезжает до `migrate`, `api` и `worker` целиком (`env_file`), так
-что любая ручка из `.env.example` работает и на сервере. Проверять поведением,
+Всё из `.env` доезжает до `migrate`, `api`, `worker` и `reaper` целиком
+(`env_file`), так что любая ручка из `.env.example` работает и на сервере.
+Исключение — секреты, которые приложению не нужны: `POSTGRES_PASSWORD`, оба
+ключа бакета и `OFFSITE_PASSPHRASE` компоуз гасит пустым значением, ими
+пользуются база, `migrate` и скрипты хоста. Проверять поведением,
 а не чтением файла: `docker compose config | grep -c LOG_FORMAT` — ненулевое
 число значит «доехало». ⚠ На машине с настоящим ключом `docker compose config`
 печатает значения — смотреть только `grep` по имени, не весь вывод.
@@ -113,6 +119,46 @@ curl -s http://127.0.0.1:8091/api/health   # status ok; migration — голов
 контейнеры, у которых изменилось окружение. Переменные через оболочку
 (`AHREFS_PROVIDER=... docker compose up -d worker`) не передавать: следующая
 команда без них молча вернёт прежнее (урок L197).
+
+## База: владелец и роль приложения
+
+Приложение ходит в базу под ролью `cases_app`: читает и пишет строки, а схему,
+роли, файлы и программы сервера базы не трогает. Владелец `cases` — у `migrate`,
+бэкапа и восстановления. Роль и права выдаёт `migrate` сразу после миграций, при
+каждом запуске (`storage/app_role.py`): новая таблица получает их той же выкаткой.
+
+`permission denied for table …` в журнале api или воркера — права не выданы.
+Смотреть `docker compose logs migrate`: последняя строка — `app_role_ready`, а
+`app_role_refused` называет причину. После правки — `docker compose up -d`.
+
+## Изоляция
+
+Машина общая, поэтому каждый контейнер ограничен компоузом: процесс не root, прав
+ядра нет и повысить их нельзя, файловая система — только на чтение, есть пределы
+памяти, процессора и числа процессов. Писать можно в `/tmp` (он в памяти) и в
+свой том. База и очередь — в сети `data` без выхода в интернет, web в неё не
+входит; очередь отвечает только с паролем.
+
+```bash
+scripts/isolation_check.sh   # после выкатки и после правки docker-compose.yml
+```
+
+Проверяет поведение поднятого стека, ничего не меняет и units не тратит. Строки
+«НЕТ …» называют, что не так, и тогда код выхода — 1.
+
+- **Том артефактов** принадлежит пользователю `10001`. Файл, положенный туда под
+  root, сервис не перезапишет, а проверка покраснеет. Вернуть владельца:
+  ```bash
+  docker run --rm --network none --user 0 -v ahrefs-cases_casedata:/app/data \
+    --entrypoint chown ahrefs-cases-api -R 10001:10001 /app/data
+  ```
+- **Память.** Процесс контейнера, вышедшего за предел (`mem_limit`, `/tmp`
+  считается туда же), останавливает ядро, а докер поднимает контейнер снова.
+  Узнать: `journalctl -k --since -24h | grep oom-kill` — в строке номер контейнера;
+  сколько раз поднимался — `docker inspect --format '{{.RestartCount}}'
+  ahrefs-cases-worker-1`.
+- **`docker compose exec`** входит пользователем сервиса: поставить пакет или
+  поправить код внутри контейнера нельзя — только новым образом.
 
 ## Воронка из консоли
 
@@ -179,8 +225,9 @@ docker inspect --format '{{json .State.Health}}' ahrefs-cases-worker-1
 */5 * * * * root cd /srv/ahrefs-cases && BACKUP_DIR=/srv/backups/ahrefs-cases scripts/healthcheck.sh >> /var/log/ahrefs-cases-health.log 2>&1
 ```
 
-Последнее состояние — `/var/lib/ahrefs-cases/health.state` (`ok` или список бед); журнал —
-`/var/log/ahrefs-cases-health.log`, строка на тик. Канал не настроен — алерты
+Журнал — `/var/log/ahrefs-cases-health.log`, строка на тик. Последняя смена состояния —
+`/var/lib/ahrefs-cases/health.state` (`ok` или список бед); пока беды не было ни разу,
+этого файла нет. Канал не настроен — алерты
 пишутся в журналы с пометкой «НЕ отправлен»; пара `TELEGRAM_*` задана наполовину —
 реапер пишет ошибку `alerts_half_configured` на старте, сервис работает.
 
@@ -267,8 +314,10 @@ scripts/restore.sh /srv/backups/ahrefs-cases/<дата>         # покажет
 scripts/restore.sh /srv/backups/ahrefs-cases/<дата> --yes   # затрёт базу и артефакты
 ```
 
-Восстановление останавливает `api` и `worker`, очищает базу, раскладывает
-артефакты и запускает обратно. После — войти и посмотреть экраны прогонов и
+Восстановление проверяет, что дамп читается, останавливает `api`, `worker` и
+`reaper`, пересоздаёт базу из копии, прогоняет `migrate` (схема — до текущего
+кода, роли приложения — её права), раскладывает артефакты и запускает обратно.
+Копия годится любой давности. После — войти и посмотреть экраны прогонов и
 кейсов.
 
 ### Восстановление из внешней копии (машины нет)
@@ -350,7 +399,7 @@ systemctl reload nginx` → `certbot --nginx -d <новое имя> --redirect`.
    /srv/ahrefs-cases` и та же строка `core.sshCommand` в `git config` клона.
 2. `.env` из таблицы выше: секреты генерировать **на сервере**, `chmod 600`.
 3. `docker compose build && docker compose up -d`; `curl
-   http://127.0.0.1:8091/api/health`.
+   http://127.0.0.1:8091/api/health`; `scripts/isolation_check.sh`.
 4. Пороги: `docker compose exec api python scripts/run_collect.py classify` —
    Ahrefs не трогает, на пустой базе засевает версию по умолчанию. Без неё
    экран проектов отвечает `503` «нет активной версии порогов». Код выхода 1

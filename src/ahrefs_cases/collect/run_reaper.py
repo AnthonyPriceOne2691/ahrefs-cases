@@ -9,9 +9,9 @@
 а один прогон keyword-базы финализировали руками через SQL. Перенесены приёмы,
 не код:
 
-1. **Мёртвого от медленного отличаем по возрасту, без heartbeat.** Живой прогон
-   физически не идёт дольше своего таймаута, значит признак смерти — возраст.
-   Поля `last_heartbeat` и миграции под него не нужно.
+1. **Возраст применяем только к прогонам без ключа задачи.** Для прогонов
+   с ключом состояние определяет очередь. Долгое ожидание само по себе
+   не означает потерю задачи.
 2. **Анкер — `coalesce(started_at, created_at)`.** Строка, которую успели
    перевести в `running`, но не проставить время старта, иначе не подпадает ни
    под одно условие и висит вечно — ровно то, от чего пишется реапер.
@@ -33,10 +33,14 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases import config
+from ahrefs_cases.collect.budget import run_spend
 from ahrefs_cases.storage._enums import RunStatus
 from ahrefs_cases.storage.models.run import Run
 
 logger = logging.getLogger(__name__)
+
+# Отсутствующий, null и пустой ключ соответствуют прогону без задачи RQ.
+_WITHOUT_JOB = func.coalesce(Run.params_snapshot["job"].astext, "") == ""
 
 REAP_BATCH_LIMIT = 50
 """Сколько строк добивать за проход. Не ручка: активных прогонов единицы,
@@ -58,6 +62,35 @@ def _queued_reason(threshold_sec: int) -> str:
         "подхватил (упала постановка в очередь либо очередь потеряна). "
         "Закрыт реапером, резерв units освобождён."
     )
+
+
+async def close_interrupted_run(
+    session: AsyncSession,
+    run_id: int,
+    status: RunStatus,
+    moment: datetime,
+    reason: str,
+    *,
+    job_key: str = "",
+) -> bool:
+    """Закрыть прогон под той же блокировкой, что и запись оплаченного ответа.
+
+    Сумму читаем отдельным запросом после получения блокировки. В READ COMMITTED
+    он увидит списания исполнителя, которого пришлось дождаться. Если первым
+    закрыл прогон сторож, поздний ответ обновит расход в своей транзакции.
+    """
+    job = Run.params_snapshot["job"].astext == job_key if job_key else _WITHOUT_JOB
+    guard = (Run.id == run_id, Run.status == status, job)
+    locked = select(Run.id).where(*guard).with_for_update()
+    if await session.scalar(locked) is None:
+        return False
+    spent = await run_spend(session, run_id)
+    result = await session.execute(
+        update(Run)
+        .where(*guard)
+        .values(status=RunStatus.FAILED, finished_at=moment, error=reason, units_actual=spent)
+    )
+    return (cast("CursorResult[Any]", result).rowcount or 0) > 0
 
 
 async def reap_stale_runs(
@@ -84,21 +117,7 @@ async def reap_stale_runs(
             if status is RunStatus.RUNNING
             else _queued_reason(queued_after)
         )
-        result = await session.execute(
-            update(Run)
-            .where(
-                Run.id == run_id,
-                # Условие на прежний статус и есть идемпотентность: прогон,
-                # успевший финишировать между выборкой и апдейтом, свой
-                # результат сохраняет.
-                Run.status == status,
-            )
-            .values(status=RunStatus.FAILED, finished_at=moment, error=reason)
-        )
-        # `rowcount` живёт на `CursorResult`, а `session.execute` типизирован
-        # как `Result`: приведение вместо `type: ignore` — так видно, что
-        # именно мы утверждаем, и mypy проверит остальное.
-        if (cast("CursorResult[Any]", result).rowcount or 0) > 0:
+        if await close_interrupted_run(session, run_id, status, moment, reason):
             reaped.append(run_id)
 
     if reaped:
@@ -121,10 +140,11 @@ async def _stale_runs(
     stmt = (
         select(Run.id, Run.status)
         .where(
+            _WITHOUT_JOB,
             or_(
                 (Run.status == RunStatus.RUNNING) & (anchor < running_before),
                 (Run.status == RunStatus.QUEUED) & (Run.created_at < queued_before),
-            )
+            ),
         )
         .order_by(Run.id)
         .limit(limit)

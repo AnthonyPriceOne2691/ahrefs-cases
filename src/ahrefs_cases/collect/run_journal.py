@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -19,8 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases import config
 from ahrefs_cases.collect.bought import remember, tail_reached
-from ahrefs_cases.collect.budget import key_fingerprint, record_spend
+from ahrefs_cases.collect.budget import key_fingerprint, record_spend, run_spend
 from ahrefs_cases.collect.fetch import TaskOutcome
+from ahrefs_cases.collect.purchases import record_failed_charge
 from ahrefs_cases.collect.series import store_history
 from ahrefs_cases.storage._enums import ProjectStatus, RunItemOutcome, RunStatus, UserGroup
 from ahrefs_cases.storage.locks import hold_start
@@ -280,7 +282,8 @@ async def fates(session: AsyncSession, run_id: int, *, limit: int) -> list[Proje
     Свёртка та же, что у итогов прогона (`_fold_by_project`): на шаге 2 у одного
     проекта четыре запроса, и счёт по задачам дал бы «проектов 3, пропущено 12»
     — число, которое человеку показать нельзя (урок L13). Причина берётся у той
-    записи, которая исход и определила.
+    записи, которая исход и определила. Расход включает все задачи проекта,
+    в том числе успешно выполненные до остановки или сбоя.
 
     `limit` обязателен: у прогона сотня проектов сегодня и неизвестно сколько
     завтра.
@@ -288,6 +291,9 @@ async def fates(session: AsyncSession, run_id: int, *, limit: int) -> list[Proje
     stmt = select(RunItem).where(RunItem.run_id == run_id).order_by(RunItem.id)
     items = (await session.execute(stmt)).scalars().all()
     decided = _fold_by_project(items)
+    spent: Counter[FateKey] = Counter()
+    for item in items:
+        spent[_fate_key(item)] += item.units_actual
 
     seen: dict[FateKey, ProjectFate] = {}
     for item in items:
@@ -300,7 +306,7 @@ async def fates(session: AsyncSession, run_id: int, *, limit: int) -> list[Proje
             domain=item.raw_domain,
             outcome=outcome,
             reason=item.reason or (previous.reason if previous else ""),
-            units_actual=(previous.units_actual if previous else 0) + item.units_actual,
+            units_actual=spent[key],
             project_deleted=item.project_id is None,
         )
     return list(seen.values())[:limit]
@@ -320,24 +326,27 @@ def _fate_key(item: RunItem) -> FateKey:
     return item.project_ref if item.project_ref is not None else item.raw_domain
 
 
-def _fold_by_project(items: Sequence[RunItem]) -> dict[FateKey, RunItemOutcome]:
-    """Исход **проекта**, а не задачи.
+_OUTCOME_PRIORITY = {
+    RunItemOutcome.FAILED: 3,
+    RunItemOutcome.SKIPPED_ABORTED: 2,
+    RunItemOutcome.OK: 1,
+}
 
-    На шаге 2 у одного проекта четыре запроса, и подсчёт по задачам давал в
-    отчёте «проектов 3, собрано 12» — число, которое нельзя показать человеку.
-    Правило свёртки: одна упавшая задача делает проект упавшим (данные кейса
-    неполны), иначе достаточно одной успешной.
+
+def _fold_by_project(items: Sequence[RunItem]) -> dict[FateKey, RunItemOutcome]:
+    """Выбрать один исход проекта независимо от порядка завершения запросов.
+
+    Сбой важнее остановки. Остановка означает неполный сбор даже при наличии
+    полученного ответа или кэша. Успех важнее штатных пропусков.
+    При равных приоритетах сохраняется первый исход.
     """
     folded: dict[FateKey, RunItemOutcome] = {}
+    priority = _OUTCOME_PRIORITY
     for item in items:
         key = _fate_key(item)
         current = folded.get(key)
-        if current is RunItemOutcome.FAILED:
-            continue
-        if item.outcome is RunItemOutcome.FAILED or current is None:
+        if current is None or priority.get(item.outcome, 0) > priority.get(current, 0):
             folded[key] = item.outcome
-        elif current is not RunItemOutcome.OK and item.outcome is RunItemOutcome.OK:
-            folded[key] = RunItemOutcome.OK
     return folded
 
 
@@ -371,7 +380,8 @@ _PROJECT_STATUS_BY_OUTCOME = {
 
 _TAIL_BOUGHT_BY = frozenset({RunItemOutcome.OK, RunItemOutcome.SKIPPED_NO_DATA})
 """Исходы, после которых хвост после конца работ куплен: запрос ушёл и оплачен, сколько
-бы строк ни вернул Ahrefs. `failed` памяти не пишет — запрос не оплачен (L87)."""
+бы строк ни вернул Ahrefs. При `failed` даже подтверждённое списание не доказывает
+получение данных о хвосте."""
 
 
 async def store_outcome(session: AsyncSession, run: Run, item: TaskOutcome) -> int:
@@ -382,11 +392,24 @@ async def store_outcome(session: AsyncSession, run: Run, item: TaskOutcome) -> i
     сюда не приходят — они не запросы, и памяти не пишут.
     """
     points = 0
+    charge = item.result or item.failed_charge
+    if charge is not None:
+        # Ответ уже получен. Блокировку держим только на время его записи.
+        # В памяти исполнителя может остаться running после коммита сторожа.
+        locked = select(Run).where(Run.id == run.id).with_for_update()
+        run = (await session.scalars(locked.execution_options(populate_existing=True))).one()
     if item.result is not None:
         points = await store_history(
             session, item.task.project_id, item.result, country=item.task.request.country
         )
         await record_spend(session, run.id, item.result)
+    elif item.failed_charge is not None:
+        await record_failed_charge(session, run.id, item.failed_charge)
+    if charge is not None and run.status not in ACTIVE_STATUSES:
+        # До общей финализации исполнитель может не дожить. Списание и итог
+        # закрытой строки должны стать видны одним коммитом.
+        await session.flush()
+        run.units_actual = await run_spend(session, run.id)
     await add_item(
         session,
         run,
@@ -394,7 +417,7 @@ async def store_outcome(session: AsyncSession, run: Run, item: TaskOutcome) -> i
         raw_domain=item.task.domain,
         outcome=item.outcome,
         reason=item.reason,
-        units_actual=item.result.units_actual if item.result else 0,
+        units_actual=charge.units_actual if charge else 0,
     )
     await _apply_project_status(session, item)
     until = tail_reached(item.task.request)

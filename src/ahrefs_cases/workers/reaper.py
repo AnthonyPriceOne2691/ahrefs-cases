@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import sys
 import time
 from collections.abc import Callable
@@ -38,25 +39,24 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, cast
 
 from redis import Redis
 from redis.exceptions import RedisError
 from rq import Worker
 from rq.exceptions import NoSuchJobError
 from rq.job import Job, JobStatus
-from sqlalchemy import select, update
-from sqlalchemy.engine import CursorResult
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases import config
-from ahrefs_cases.collect.run_reaper import reap_stale_runs
+from ahrefs_cases.collect.run_reaper import close_interrupted_run, reap_stale_runs
 from ahrefs_cases.logs import setup_logging
 from ahrefs_cases.storage import RunStatus
 from ahrefs_cases.storage.models.run import Run
 from ahrefs_cases.storage.session import get_sessionmaker
 from ahrefs_cases.workers import telegram
 from ahrefs_cases.workers.failed_runs import RedisMark, announce_failed_runs
+from ahrefs_cases.workers.queue import lost_queue_entry
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +67,8 @@ GRACE = timedelta(seconds=60)
 
 BEAT = Path("/tmp/ahrefs-cases-reaper.beat")  # noqa: S108 — отметка внутри своего контейнера
 BEAT_STALE_SEC = 3 * TICK_SEC
+BEAT_FUTURE_SEC = 5
+"""Допустимое опережение отметки при небольшой коррекции системных часов."""
 
 TAIL = (
     "Закрыт реапером: резерв units освобождён, собранное до последнего чекпойнта "
@@ -90,17 +92,22 @@ class JobState:
     status: str = ""
     worker_alive: bool = False
     error: str = ""
+    queue_entry_lost: bool = False
 
 
 def judge(state: JobState) -> tuple[Liveness, str]:
     """Жива ли задача прогона, и если нет — почему, словами для строки прогона."""
-    if not state.found:
-        return Liveness.DEAD, "задачи прогона нет в очереди — она потеряна"
-    if state.status in _WAITING:
+    if not state.found or state.queue_entry_lost:
+        reason = (
+            "задача помечена как ожидающая, но потеряна в очереди Redis — воркер её не получит"
+            if state.queue_entry_lost
+            else "задачи прогона нет в очереди — она потеряна"
+        )
+        return Liveness.DEAD, reason
+    running = state.status == JobStatus.STARTED
+    if state.status in _WAITING or (running and state.worker_alive):
         return Liveness.ALIVE, ""
-    if state.status == JobStatus.STARTED:
-        if state.worker_alive:
-            return Liveness.ALIVE, ""
+    if running:
         return (
             Liveness.DEAD,
             "воркер, взявший задачу, исчез — перезапуск контейнера или выкатка посреди прогона",
@@ -109,7 +116,9 @@ def judge(state: JobState) -> tuple[Liveness, str]:
         return Liveness.DEAD, (
             f"задача упала: {state.error}" if state.error else "задача упала без записанной причины"
         )
-    return Liveness.DEAD, f"задача кончилась ({state.status}), а прогон так и не закрыт"
+    if state.status in {JobStatus.FINISHED, JobStatus.CANCELED, JobStatus.STOPPED}:
+        return Liveness.DEAD, f"задача кончилась ({state.status}), а прогон так и не закрыт"
+    return Liveness.UNKNOWN, ""
 
 
 def status_text(status: JobStatus | None) -> str:
@@ -130,6 +139,8 @@ def job_state(connection: Redis, key: str) -> JobState:
     except NoSuchJobError:
         return JobState(found=False)
     status = job.get_status(refresh=False)
+    if status == JobStatus.QUEUED and lost_queue_entry(connection, job):
+        return JobState(found=True, status=status_text(status), queue_entry_lost=True)
     name = job.worker_name
     alive = bool(name) and bool(connection.exists(f"{Worker.redis_worker_namespace_prefix}{name}"))
     error = ""
@@ -155,12 +166,9 @@ async def close_orphans(
         verdict, why = ask(str(key))
         if verdict is not Liveness.DEAD:
             continue
-        result = await session.execute(
-            update(Run)
-            .where(Run.id == run_id, Run.status == status)
-            .values(status=RunStatus.FAILED, finished_at=now, error=f"{why}. {TAIL}")
-        )
-        if (cast("CursorResult[Any]", result).rowcount or 0) > 0:
+        if await close_interrupted_run(
+            session, run_id, status, now, f"{why}. {TAIL}", job_key=str(key)
+        ):
             closed.append(run_id)
     return closed
 
@@ -177,7 +185,7 @@ def _asker(connection: Redis) -> Callable[[str], tuple[Liveness, str]]:
 
 
 async def sweep(connection: Redis) -> list[int]:
-    """Один проход: сначала по возрасту, потом по живости задачи."""
+    """Без ключа проверяем возраст, с ключом решение принимает очередь."""
     now = datetime.now(UTC)
     async with get_sessionmaker()() as session:
         stale = await reap_stale_runs(session, now=now)
@@ -214,7 +222,10 @@ async def _forever() -> None:
             # и проверка здоровья покажет, что реапер ослеп, а не молчит довольный.
             logger.exception("reaper_sweep_failed", extra={"error": str(exc)})
         else:
-            await asyncio.to_thread(_beat)
+            try:
+                await asyncio.to_thread(_beat)
+            except OSError as exc:
+                logger.exception("reaper_beat_write_failed", extra={"error": str(exc)})
         await asyncio.sleep(TICK_SEC)
 
 
@@ -229,6 +240,14 @@ def check() -> int:
     except (OSError, ValueError) as exc:
         logger.warning("reaper_beat_missing", extra={"error": str(exc)})
         print(f"нет отметки реапера: {exc}", file=sys.stderr)
+        return 1
+    if not math.isfinite(age):
+        logger.warning("reaper_beat_invalid", extra={"age_sec": str(age)})
+        print("некорректное время отметки реапера", file=sys.stderr)
+        return 1
+    if age < -BEAT_FUTURE_SEC:
+        logger.warning("reaper_beat_future", extra={"age_sec": age})
+        print(f"отметка реапера опережает часы на {-age:g} с", file=sys.stderr)
         return 1
     if age > BEAT_STALE_SEC:
         logger.warning("reaper_beat_stale", extra={"age_sec": int(age)})

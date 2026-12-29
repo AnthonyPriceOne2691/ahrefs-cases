@@ -14,7 +14,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import literal, select, tuple_
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases.intake.drafts import ProjectDraft
@@ -22,6 +23,7 @@ from ahrefs_cases.intake.rejections import Notice, RejectReason
 from ahrefs_cases.storage.geo import WORLDWIDE_LABEL, ahrefs_country, label
 from ahrefs_cases.storage.models.metric_point import MetricPoint
 from ahrefs_cases.storage.models.project import Project
+from ahrefs_cases.storage.models.verdict import Verdict
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,10 +45,18 @@ async def upsert_projects(session: AsyncSession, drafts: list[ProjectDraft]) -> 
         return UpsertResult(created=0, updated=0)
 
     existing = await _load_existing(session, drafts)
+    changed = [
+        saved.id
+        for draft in drafts
+        if (saved := existing.get(draft.key)) is not None and saved.period_end != draft.period_end
+    ]
+    if changed:
+        await _mark_legacy_verdicts(session, changed)
     bought = await _bought_countries(session, [project.id for project in existing.values()])
     created = 0
     updated = 0
     touched: list[Project] = []
+    brief_ids: set[int] = set()
     notices: list[Notice] = []
     for draft in drafts:
         project = existing.get(draft.key)
@@ -59,14 +69,42 @@ async def upsert_projects(session: AsyncSession, drafts: list[ProjectDraft]) -> 
             if notice is not None:
                 notices.append(notice)
             _apply(project, draft)
+            if draft.brief:
+                brief_ids.add(project.id)
             updated += 1
         touched.append(project)
 
     await session.flush()
+    if brief_ids:
+        # После SQL-выражения ORM помечает бриф устаревшим. Обновляем все разом.
+        stmt = (
+            select(Project)
+            .where(Project.id.in_(brief_ids))
+            .execution_options(populate_existing=True)
+        )
+        (await session.scalars(stmt)).all()
     # Номера — после `flush`: у новых проектов их выдаёт база. Дважды один проект
     # (две одинаковые строки файла) — один номер.
     ids = tuple(dict.fromkeys(project.id for project in touched))
     return UpsertResult(created=created, updated=updated, project_ids=ids, notices=tuple(notices))
+
+
+async def _mark_legacy_verdicts(session: AsyncSession, project_ids: list[int]) -> None:
+    """Старые решения не хранят даты работ. Помним факт смены до пересчёта.
+
+    Дата точки Б может быть сдвинута правилами измерения. Восстанавливать
+    по ней исходный конец работ нельзя. Новые решения уже содержат период.
+    """
+    stmt = (
+        select(Verdict)
+        .where(Verdict.project_id.in_(project_ids))
+        .order_by(Verdict.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    for verdict in await session.scalars(stmt):
+        if "work_period" not in verdict.reasons:
+            verdict.reasons = {**verdict.reasons, "period_changed": True}
 
 
 async def _bought_countries(session: AsyncSession, project_ids: list[int]) -> dict[int, set[str]]:
@@ -160,5 +198,7 @@ def _apply(project: Project, draft: ProjectDraft) -> None:
     project.publishable = project.publishable and draft.publishable
     project.work_volume = draft.work_volume
     project.notes = draft.notes
-    # Новый словарь, а не правка на месте: изменение внутри JSONB ORM не видит.
-    project.brief = {**(project.brief or {}), **draft.brief}
+    # PostgreSQL объединяет поля с текущей строкой при UPDATE. Между чтением
+    # списка и записью специалист мог дополнить бриф в карточке.
+    if draft.brief:
+        project.brief = Project.brief.op("||")(literal(draft.brief, type_=JSONB))

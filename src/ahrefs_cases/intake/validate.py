@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 
 from ahrefs_cases.intake.brief_cells import BRIEF_COLUMNS, parse_brief
 from ahrefs_cases.intake.drafts import ProjectDraft
@@ -50,6 +51,10 @@ MAY_BE_EMPTY = frozenset({"work_volume"})
 наружу: подсказка экрана говорит то же самое, и тест сверяет их (V19)."""
 
 _KNOWN_COLUMNS = frozenset(REQUIRED_COLUMNS + OPTIONAL_COLUMNS)
+# Размеры строк и диапазон PostgreSQL Integer из storage.models.project.Project.
+_TEXT_LIMITS = {"niche": 120, "service_type": 120, "client": 255, "owner": 255}
+_INTEGER_MIN = -(2**31)
+_INTEGER_MAX = 2**31 - 1
 _EXPECTED = (
     f"Нужна шапка в первой строке с колонками {', '.join(REQUIRED_COLUMNS)} "
     f"(необязательные: {', '.join(OPTIONAL_COLUMNS)}) — имена латиницей."
@@ -212,14 +217,47 @@ def _clip(name: str) -> str:
     return name if len(name) <= _SEEN_WIDTH else f"{name[:_SEEN_WIDTH]}…"
 
 
-def validate_row(row: RawRow) -> tuple[ProjectDraft | None, list[Rejection], list[Notice]]:
-    """Строка → черновик, её отказы (все сразу) и замечания к принятой строке."""
-    rejections = [
+def _report_formulas(row: RawRow, rejections: list[Rejection], notices: list[Notice]) -> None:
+    """Сохраняем адрес и у отклонённой строки, замечания которой отчёт скрывает."""
+    for field, address in row.uncached_formulas:
+        detail = (
+            f"{address} — формула без сохранённого значения. "
+            "Пересчитайте и сохраните книгу в Excel."
+        )
+        reason = RejectReason.FORMULA_WITHOUT_VALUE
+        if rejections:
+            rejections.append(Rejection(row.row_no, field, reason, detail))
+        else:
+            notices.append(Notice(row.row_no, field, reason, detail))
+
+
+def _field_rejections(row: RawRow) -> list[Rejection]:
+    """Проверить поля до общей записи списка в базу."""
+    merged = dict(row.merged_cells)
+    errors = [
         Rejection(row_no=row.row_no, field=column, reason=RejectReason.MISSING_FIELD)
         for column in REQUIRED_COLUMNS
-        if column not in MAY_BE_EMPTY and not row.get(column)
+        if column not in MAY_BE_EMPTY and column not in merged and not row.get(column)
     ]
+    for field, address in merged.items():
+        if field in _KNOWN_COLUMNS:
+            detail = f"{address} — объединённая ячейка, разъедините и заполните отдельно."
+            errors.append(Rejection(row.row_no, field, RejectReason.MERGED_CELL, detail))
+    for field, limit in _TEXT_LIMITS.items():
+        if len(row.get(field)) > limit:
+            detail = f"Строка {row.row_no}, колонка {field} — предел {limit} символов."
+            errors.append(Rejection(row.row_no, field, RejectReason.TOO_LONG, detail))
+    return errors
+
+
+def validate_row(row: RawRow) -> tuple[ProjectDraft | None, list[Rejection], list[Notice]]:
+    """Строка → черновик, её отказы (все сразу) и замечания к принятой строке."""
+    rejections = _field_rejections(row)
     notices: list[Notice] = []
+    if row.extra_cells:
+        positions = ", ".join(str(number) for number in row.extra_cells)
+        detail = f"За пределами шапки заполнены колонки {positions}. Проверьте разделители."
+        notices.append(Notice(row.row_no, "extra_cells", RejectReason.EXTRA_CELLS, detail))
 
     domain = _parse_domain(row, rejections)
     period = _parse_period(row, rejections)
@@ -228,6 +266,14 @@ def validate_row(row: RawRow) -> tuple[ProjectDraft | None, list[Rejection], lis
     work_volume = _parse_volume(row, notices)
     brief = parse_brief(row, notices)
     geo = _parse_geo(row, rejections)
+    if row.uncached_formulas:
+        _report_formulas(row, rejections, notices)
+        formula_fields = {field for field, _ in row.uncached_formulas}
+        rejections = [
+            item
+            for item in rejections
+            if item.reason is not RejectReason.MISSING_FIELD or item.field not in formula_fields
+        ]
 
     if rejections or domain is None or period is None or target_mode is None:
         return None, rejections, notices
@@ -349,7 +395,10 @@ def _parse_volume(row: RawRow, notices: list[Notice]) -> int | None:
     if not raw:
         return None
     try:
-        return int(float(raw))
-    except ValueError:
-        notices.append(Notice(row.row_no, "work_volume", RejectReason.BAD_NUMBER, raw))
-        return None
+        value = Decimal(raw)
+    except InvalidOperation:
+        value = Decimal("NaN")
+    if value.is_finite() and _INTEGER_MIN <= value <= _INTEGER_MAX:
+        return int(value)
+    notices.append(Notice(row.row_no, "work_volume", RejectReason.BAD_NUMBER, raw))
+    return None

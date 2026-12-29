@@ -24,8 +24,24 @@ WORKS = "#1c5cab"
 """Цвет оси: подписи и риски приглушены — ось не спорит с кривой."""
 
 
-def label_step(count: int, room_width: float) -> int:
-    """Через сколько точек подписывать ось.
+def month_number(month: date) -> int:
+    """Номер календарного месяца с непрерывным отсчётом через границу года."""
+    return month.year * 12 + month.month - 1
+
+
+def calendar_axis(first: date, last: date, step: int) -> list[date]:
+    """Все деления между краями рисунка, включая периоды без измерений."""
+    return [
+        date(number // 12, number % 12 + 1, 1)
+        for number in range(month_number(first), month_number(last) + 1, step)
+    ]
+
+
+def label_step(count: int, room_width: float, *, period_months: int | None = None) -> int:
+    """Через сколько календарных делений подписывать ось.
+
+    На шкале с пропусками period_months задаёт размер деления. Подписи идут
+    через месяц, квартал или год. Непрерывные ряды сохраняют прежнюю раскладку.
 
     Прежде шаг считался как «примерно пять подписей на ось»
     (`round(len(months) / 4)`), и на восемнадцати месяцах выходил каждый
@@ -37,6 +53,12 @@ def label_step(count: int, room_width: float) -> int:
     на трёх годах — полугодие.
     """
     room = max(1, int(room_width // LABEL_WIDTH))
+    if period_months is not None:
+        if count <= room:
+            return 1
+        if period_months == 1 and count <= 3 * room:
+            return 3
+        return 12 // period_months
     for step in _NICE_STEPS:
         if -(-count // step) <= room:
             return step
@@ -59,7 +81,9 @@ def month_ticks(xs: Sequence[float], step: int, *, base: float) -> str:
     )
 
 
-def month_labels(months: Sequence[date], xs: Sequence[float], *, baseline: float) -> str:
+def month_labels(
+    months: Sequence[date], xs: Sequence[float], *, baseline: float, step: int | None = None
+) -> str:
     """Подписи оси. Последний месяц подписан ВСЕГДА.
 
     Без него ось обрывалась молча: конец кривой подписан значением (83 184), а
@@ -70,7 +94,7 @@ def month_labels(months: Sequence[date], xs: Sequence[float], *, baseline: float
     if not months:
         return ""
     at = dict(zip(months, xs, strict=True))
-    step = label_step(len(months), xs[-1] - xs[0] if len(xs) > 1 else LABEL_WIDTH)
+    step = step or label_step(len(months), xs[-1] - xs[0] if len(xs) > 1 else LABEL_WIDTH)
     shown = [month for index, month in enumerate(months) if index % step == 0]
     last = months[-1]
     if shown and shown[-1] != last:
@@ -150,8 +174,8 @@ def end_mark(
     """Пунктир «конец работ» на последнем месяце работ — как «старт работ» на первом (M212).
 
     Только когда ось заходит за конец работ (точка Б после него, Z75): у версии без сдвига
-    рисунок прежний. Месяца конца работ на оси нет (ряд из одних окон) — пунктира нет: на
-    соседнем месяце он назвал бы концом не тот месяц. Подпись — строкой ниже «старт работ»:
+    рисунок прежний. Внутри шкалы конец работ сохраняет своё место даже без измерения.
+    За пределами шкалы пунктира нет. Подпись — строкой ниже «старт работ»:
     на коротком периоде они встали бы рядом, а столкновение принадлежит паре.
     """
     if period_end is None or period_end not in at or max(at) <= period_end:

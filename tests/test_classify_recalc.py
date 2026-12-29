@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tests.settled import SETTLED
 
 from ahrefs_cases.classify import coverage as coverage_module
+from ahrefs_cases.classify.preview import preview
 from ahrefs_cases.classify.recalc import activate, recalc, ruleset_by_version
 from ahrefs_cases.classify.rulesets import seed_thresholds, thresholds_of
 from ahrefs_cases.classify.thresholds import ThresholdsError, load_seed
@@ -98,6 +99,80 @@ async def _ruleset(session: AsyncSession, version: str, **windows: int) -> Rules
     session.add(ruleset)
     await session.flush()
     return ruleset
+
+
+async def test_recalc_matches_preview(db_session: AsyncSession) -> None:
+    """Пересчёт сохраняет прогноз по каждому проекту и историю прежней версии."""
+    today = date(2026, 4, 1)
+    source = MetricSource.FIXTURE
+    january, february = date(2026, 1, 1), date(2026, 2, 1)
+    falling = await _project(db_session, "falling.example.com")
+    rising = await _project(db_session, "rising.example.com")
+    partial = await _project(db_session, "partial.example.com")
+    decline = {month: 4000.0 - value for month, value in _growing().items()}
+    await _series(db_session, falling, _growing() | {january: 1000.0, february: 1000.0})
+    await _series(db_session, rising, decline | {january: 6000.0, february: 6000.0})
+    await _series(db_session, partial, _growing() | {january: 3000.0})
+    active = await seed_thresholds(db_session)
+    await classify_all(db_session, source=source, today=today)
+    candidate = await _ruleset(
+        db_session,
+        "2026-04-shift",
+        point_a_months=2,
+        point_b_months=2,
+        point_b_after_end_months=2,
+        pre_start_baseline_months=0,
+    )
+
+    history = select(Verdict.__table__).order_by(Verdict.id)
+    before = (await db_session.execute(history)).all()
+    assert len(before) == 3
+    assert {row.ruleset_id for row in before} == {active.id}
+    assert {row.project_id: row.group for row in before} == {
+        falling.id: Group.MEDIUM,
+        rising.id: Group.POOR,
+        partial.id: Group.MEDIUM,
+    }
+
+    shown = await preview(db_session, candidate.version, source=source, today=today)
+    await db_session.flush()
+    assert (await db_session.execute(history)).all() == before
+    assert shown.total == 3
+    assert shown.unchanged == 0
+    assert shown.first_time == ()
+    assert len(shown.changes) == 3
+    assert len(shown.changes) + len(shown.first_time) + shown.unchanged == shown.total
+    assert {item.domain: (item.before, item.after) for item in shown.changes} == {
+        falling.domain: (Group.MEDIUM, Group.POOR),
+        rising.domain: (Group.POOR, Group.MEDIUM),
+        partial.domain: (Group.MEDIUM, Group.INSUFFICIENT_DATA),
+    }
+    (missing,) = shown.missing_data
+    assert missing.domain == partial.domain
+    assert missing.reason == "точка Б: 2026-02"
+
+    report = await recalc(db_session, candidate.version, source=source, today=today)
+    assert report.total == report.recalculated == shown.total
+    assert tuple(report.skipped) == shown.missing_data
+    assert report.by_group == {Group.POOR: 1, Group.MEDIUM: 1, Group.INSUFFICIENT_DATA: 1}
+    previous = history.where(Verdict.ruleset_id == active.id)
+    assert (await db_session.execute(previous)).all() == before
+    current = history.where(Verdict.ruleset_id == candidate.id)
+    written = (await db_session.execute(current)).all()
+    assert len(written) == shown.total
+    predicted = {item.domain: item.after for item in shown.changes}
+    assert {row.project_id: row.group for row in written} == {
+        falling.id: predicted[falling.domain],
+        rising.id: predicted[rising.domain],
+        partial.id: predicted[partial.domain],
+    }
+    incomplete = next(row for row in written if row.project_id == partial.id)
+    assert incomplete.group is Group.INSUFFICIENT_DATA
+    blockers = [
+        check for check in incomplete.reasons["checks"] if check["decisive"] and not check["passed"]
+    ]
+    assert [check["subject"] for check in blockers] == ["unbought_months"]
+    assert missing.reason in blockers[0]["note"]
 
 
 async def test_recalc_keeps_the_previous_verdict(db_session: AsyncSession) -> None:

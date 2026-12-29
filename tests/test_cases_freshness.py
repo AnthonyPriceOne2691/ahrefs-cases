@@ -86,6 +86,44 @@ def test_numbers_changed_under_the_same_verdict_id() -> None:
     assert stale == "numbers"
 
 
+def test_zero_and_one_are_different() -> None:
+    case = _case(before=0.0, after=0.0)
+    assert case_mismatch(case, _verdict(before=0.0, after=1.0)) == "numbers"
+
+
+def test_one_and_two_are_different() -> None:
+    case = _case(before=1.0, after=1.0)
+    assert case_mismatch(case, _verdict(before=1.0, after=2.0)) == "numbers"
+
+
+def test_growth_from_zero_replaced_by_percentage() -> None:
+    case = _case(before=0.0, after=2.0)
+    assert case_mismatch(case, _verdict(before=1.0, after=2.0)) == "numbers"
+
+
+def test_growth_replaced_by_decline() -> None:
+    case = _case(before=1.0, after=2.0)
+    assert case_mismatch(case, _verdict(before=2.0, after=1.0)) == "numbers"
+
+
+def test_growth_sign_changes_with_identical_rounded_endpoints() -> None:
+    """Обе точки печатаются как 100, но процент меняет знак."""
+    case = _case(before=100.0, after=100.4)
+    assert case_mismatch(case, _verdict(before=100.0, after=99.6)) == "numbers"
+
+
+def test_missing_metric_in_point_a_marks_file_outdated() -> None:
+    verdict = _verdict()
+    del verdict.point_a["values"]["org_traffic"]
+    assert case_mismatch(_case(), verdict) == "numbers"
+
+
+def test_missing_metric_in_point_b_marks_file_outdated() -> None:
+    verdict = _verdict()
+    del verdict.point_b["values"]["org_traffic"]
+    assert case_mismatch(_case(), verdict) == "numbers"
+
+
 def test_built_by_another_verdict() -> None:
     """E4: файл собран расчётом, которого больше нет среди действующих."""
     assert case_mismatch(_case(verdict_id=7), _verdict(verdict_id=9)) == "verdict"
@@ -142,7 +180,21 @@ def test_keywords_total_is_counted_from_the_verdict_buckets() -> None:
     assert case_mismatch(case, _verdict_with_buckets(50.0, 100.0)) is None
 
 
+def test_keyword_redistribution_depends_on_picked_metrics() -> None:
+    """Перенос одного ключа сохраняет сумму, но меняет выбранную корзину."""
+    case = _with_keywords(_case(), before=150.0, after=200.0)
+    verdict = _verdict_with_buckets(50.0, 100.0)
+    values = verdict.point_b["values"]
+    values["kw_top3"] += 1.0
+    values["kw_top4_10"] -= 1.0
+
+    assert case_mismatch(case, verdict) is None
+
+    case.highlights["picked"].append({"subject": "kw_top3", "before": 10.0, "after": 10.0})
+    assert case_mismatch(case, verdict) == "numbers"
+
+
 def test_keywords_total_still_catches_changed_buckets() -> None:
-    """Сверка по корзинам не вслепую: другие корзины — другое число, кейс устарел."""
+    """Изменение общей суммы ключей делает кейс с выбранной суммой устаревшим."""
     case = _with_keywords(_case(), before=150.0, after=200.0)
     assert case_mismatch(case, _verdict_with_buckets(50.0, 900.0)) == "numbers"

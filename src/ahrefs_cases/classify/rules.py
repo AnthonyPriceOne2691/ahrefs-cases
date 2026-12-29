@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import date
 from types import MappingProxyType
 from typing import NamedTuple
@@ -50,6 +51,17 @@ Ahrefs не отдал». Различает их журнал расхода (`
 `kw_top10` собирается из двух корзин одним запросом `keywords-history`, поэтому
 достаточно спросить про `KW_TOP3`: куплены они всегда вместе.
 """
+
+
+def _meets_threshold(fact: float | None, threshold: float | None) -> bool:
+    """Учитываем погрешность вычисления средних и дельт только при сравнении.
+
+    На границе 100 → 158 получается 57,99999999999999 %. Исходное значение
+    остаётся в объяснении и score. У нулевого порога абсолютного допуска нет.
+    """
+    if fact is None or threshold is None:
+        return False
+    return fact >= threshold or math.isclose(fact, threshold, rel_tol=1e-9)
 
 
 def decide(
@@ -117,7 +129,7 @@ def decide(
 def _short_windows(
     point_a: Point | None, point_b: Point, windows: Windows, gap: CoverageGap | None
 ) -> list[Reason]:
-    """Точка посчитана не по всему окну — сказать, по скольким месяцам.
+    """Сообщить, по скольким месяцам окна усреднён органический трафик.
 
     Отсутствующий месяц окна не обнуляет точку, а просто не участвует в среднем
     (`points._average`). Для дыры в данных Ahrefs это правильно, но человеку
@@ -142,7 +154,7 @@ def _short_windows(
     ):
         if unbought:
             continue
-        if point is None or asked <= 0 or point.months_used >= asked or point.months_used == 0:
+        if point is None or point.get(_TRAFFIC) is None or not 0 < point.months_used < asked:
             continue
         reasons.append(
             Reason(
@@ -151,7 +163,7 @@ def _short_windows(
                 threshold=float(asked),
                 passed=True,
                 note=f"точка посчитана по {point.months_used} мес. из {asked}: "
-                "остальных месяцев окна нет в данных Ahrefs",
+                "за остальные месяцы окна нет данных Ahrefs о трафике",
                 decisive=False,
             )
         )
@@ -248,7 +260,7 @@ def _eligibility(
             )
         )
     traffic_b = point_b.get(_TRAFFIC)
-    if rules.min_traffic_point_b > 0 and (traffic_b or 0.0) < rules.min_traffic_point_b:
+    if rules.min_traffic_point_b > 0 and not _meets_threshold(traffic_b, rules.min_traffic_point_b):
         blockers.append(
             Reason(
                 subject="traffic_point_b",
@@ -296,7 +308,7 @@ def _traffic(traffic: Delta | None, rule: TrafficRule, *, name: str) -> list[Rea
                 subject=f"{name}.org_traffic_from_zero",
                 fact=absolute,
                 threshold=rule.from_zero_abs_min,
-                passed=absolute >= rule.from_zero_abs_min,
+                passed=_meets_threshold(absolute, rule.from_zero_abs_min),
                 note="рост с нуля: в точке А трафика не было — прирост визитов в месяц",
             )
         ]
@@ -308,7 +320,7 @@ def _traffic(traffic: Delta | None, rule: TrafficRule, *, name: str) -> list[Rea
             subject=f"{name}.org_traffic_pct",
             fact=pct,
             threshold=rule.growth_pct_min,
-            passed=pct is not None and pct >= rule.growth_pct_min,
+            passed=_meets_threshold(pct, rule.growth_pct_min),
             note=note,
         )
     ]
@@ -318,7 +330,7 @@ def _traffic(traffic: Delta | None, rule: TrafficRule, *, name: str) -> list[Rea
                 subject=f"{name}.org_traffic_abs",
                 fact=absolute,
                 threshold=rule.growth_abs_min,
-                passed=absolute >= rule.growth_abs_min,
+                passed=_meets_threshold(absolute, rule.growth_abs_min),
                 note="абсолютный прирост визитов в месяц",
             )
         )
@@ -416,7 +428,7 @@ def _pct_check(
             subject=f"{subject.removesuffix(PCT_SUFFIX)}{FROM_ZERO_SUFFIX}",
             fact=delta.absolute,
             threshold=from_zero.threshold,
-            passed=from_zero.threshold is not None and delta.absolute >= from_zero.threshold,
+            passed=_meets_threshold(delta.absolute, from_zero.threshold),
             note=f"{note} с нуля: {why} — прирост, {from_zero.unit}",
             decisive=False,
         )
@@ -424,7 +436,7 @@ def _pct_check(
         subject=subject,
         fact=delta.pct if delta else None,
         threshold=threshold,
-        passed=bool(delta and delta.pct is not None and delta.pct >= threshold),
+        passed=_meets_threshold(delta.pct if delta else None, threshold),
         note=note,
         decisive=False,
     )
@@ -437,7 +449,7 @@ def _dr_check(subject: str, deltas: Deltas, threshold: float) -> Reason:
         subject=subject,
         fact=dr.absolute if dr else None,
         threshold=threshold,
-        passed=bool(dr and dr.absolute >= threshold),
+        passed=_meets_threshold(dr.absolute if dr else None, threshold),
         note="рост DR (Domain Rating), пунктов",
         decisive=False,
     )

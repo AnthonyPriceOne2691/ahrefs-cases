@@ -18,6 +18,9 @@ from dataclasses import dataclass
 from typing import Protocol
 
 import anyio.to_thread
+from redis import Redis
+from rq import Queue
+from rq.job import Job, JobStatus
 
 from ahrefs_cases import config
 
@@ -86,9 +89,6 @@ class RedisQueue:
     """Настоящая очередь RQ: задача уходит отдельному воркеру."""
 
     def __init__(self) -> None:
-        from redis import Redis
-        from rq import Queue
-
         self._queue = Queue(
             config.storage.queue_name,
             connection=Redis.from_url(config.storage.redis_url),
@@ -102,6 +102,29 @@ class RedisQueue:
         enqueued = self._queue.enqueue(job, *args, job_id=key, job_timeout=_JOB_TIMEOUT_SEC)
         logger.info("job_enqueued", extra={"job": job.__name__, "job_id": enqueued.id})
         return str(enqueued.id)
+
+
+def lost_queue_entry(connection: Redis, job: Job) -> bool:
+    """Подтвердить потерю ожидающей задачи одним снимком Redis.
+
+    RQ переносит задачу в промежуточный список перед началом исполнения.
+    Проверяем оба списка и повторно читаем статус в одной транзакции:
+    воркер мог забрать задачу после первоначального Job.fetch.
+    Ошибка Redis передаётся сторожу, который оставит прогон открытым.
+    """
+    if not job.origin:
+        return False
+    queue = Queue(job.origin, connection=connection)
+    with connection.pipeline(transaction=True) as pipe:
+        pipe.lpos(queue.key, job.id)
+        pipe.lpos(f"{queue.key}:intermediate", job.id)
+        pipe.hget(job.key, "status")
+        waiting, transferring, status = pipe.execute()
+    return (
+        waiting is None
+        and transferring is None
+        and status in (JobStatus.QUEUED.value, JobStatus.QUEUED.value.encode())
+    )
 
 
 _JOB_TIMEOUT_SEC = 4 * 60 * 60
