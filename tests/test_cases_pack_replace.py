@@ -107,7 +107,10 @@ def test_open_reader_keeps_first_build_of_same_day(tmp_path: Path) -> None:
     assert archive.newest_pack(tmp_path) == second
 
 
-def test_failed_build_preserves_previous_zip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_failed_build_preserves_previous_zip(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     target = _build(tmp_path, 1)
     original = target.read_bytes()
 
