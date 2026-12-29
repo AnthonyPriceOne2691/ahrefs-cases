@@ -58,6 +58,7 @@ from ahrefs_cases.storage.models.run import Run
 from ahrefs_cases.storage.session import get_sessionmaker
 from ahrefs_cases.workers import telegram
 from ahrefs_cases.workers.failed_runs import RedisMark, announce_failed_runs
+from ahrefs_cases.workers.queue import lost_queue_entry
 
 logger = logging.getLogger(__name__)
 
@@ -93,12 +94,18 @@ class JobState:
     status: str = ""
     worker_alive: bool = False
     error: str = ""
+    queue_entry_lost: bool = False
 
 
 def judge(state: JobState) -> tuple[Liveness, str]:
     """Жива ли задача прогона, и если нет — почему, словами для строки прогона."""
-    if not state.found:
-        return Liveness.DEAD, "задачи прогона нет в очереди — она потеряна"
+    if not state.found or state.queue_entry_lost:
+        reason = (
+            "задача помечена как ожидающая, но потеряна в очереди Redis — воркер её не получит"
+            if state.queue_entry_lost
+            else "задачи прогона нет в очереди — она потеряна"
+        )
+        return Liveness.DEAD, reason
     running = state.status == JobStatus.STARTED
     if state.status in _WAITING or (running and state.worker_alive):
         return Liveness.ALIVE, ""
@@ -134,6 +141,8 @@ def job_state(connection: Redis, key: str) -> JobState:
     except NoSuchJobError:
         return JobState(found=False)
     status = job.get_status(refresh=False)
+    if status == JobStatus.QUEUED and lost_queue_entry(connection, job):
+        return JobState(found=True, status=status_text(status), queue_entry_lost=True)
     name = job.worker_name
     alive = bool(name) and bool(connection.exists(f"{Worker.redis_worker_namespace_prefix}{name}"))
     error = ""
@@ -161,7 +170,11 @@ async def close_orphans(
             continue
         result = await session.execute(
             update(Run)
-            .where(Run.id == run_id, Run.status == status)
+            .where(
+                Run.id == run_id,
+                Run.status == status,
+                Run.params_snapshot["job"].astext == str(key),
+            )
             .values(status=RunStatus.FAILED, finished_at=now, error=f"{why}. {TAIL}")
         )
         if (cast("CursorResult[Any]", result).rowcount or 0) > 0:
