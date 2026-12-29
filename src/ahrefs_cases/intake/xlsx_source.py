@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+from contextlib import closing
+from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import IO, Any
@@ -38,12 +40,10 @@ def read_xlsx_stream(stream: IO[bytes], origin: str) -> RawTable:
     работает с потоком.
     """
     try:
-        workbook = load_workbook(filename=stream, read_only=True, data_only=True)
-        try:
+        with closing(load_workbook(filename=stream, read_only=True, data_only=True)) as workbook:
             titles = [sheet.title for sheet in workbook.worksheets]
             cells = [list(row) for row in workbook.worksheets[0].iter_rows(values_only=True)]
-        finally:
-            workbook.close()
+        missing = _uncached_formulas(stream, cells)
     # Ловится любое исключение, и это решение, а не небрежность: openpyxl на
     # чужом файле отвечает чем придётся — `BadZipFile` на PDF и CSV, `KeyError`
     # на документе Word, `ParseError` на обрезанном листе, — и каждый не
@@ -55,8 +55,50 @@ def read_xlsx_stream(stream: IO[bytes], origin: str) -> RawTable:
             "старый .xls, сохраните список как .csv или .xlsx."
         ) from exc
 
+    if 1 in missing:
+        addresses = ", ".join(address for _, address in missing[1])
+        raise UnfitSourceError(
+            f"в шапке формула без сохранённого значения ({addresses}). "
+            "Пересчитайте и сохраните книгу в Excel."
+        )
     rows = [[_cell_to_str(cell) for cell in row] for row in cells]
-    return table_from_matrix(origin, rows, where=_sheet_note(titles))
+    table = table_from_matrix(origin, rows, where=_sheet_note(titles))
+    if not missing:
+        return table
+
+    annotated = list(table.rows)
+    for number, positions in missing.items():
+        formulas = tuple(
+            (_column_name(table.columns, index), address) for index, address in positions
+        )
+        annotated[number - 2] = replace(annotated[number - 2], uncached_formulas=formulas)
+    return replace(table, rows=tuple(annotated))
+
+
+def _column_name(columns: tuple[str, ...], index: int) -> str:
+    if index < len(columns) and columns[index]:
+        return columns[index]
+    return "extra_cells"
+
+
+def _uncached_formulas(
+    stream: IO[bytes], cells: list[list[Any]]
+) -> dict[int, list[tuple[int, str]]]:
+    """Второй проход отличает формулу без результата от пустой ячейки.
+
+    В таблицу попадают только сохранённые значения. Текст формулы не нужен.
+    Номер строки начинается с единицы, индекс колонки — с нуля.
+    """
+    missing: dict[int, list[tuple[int, str]]] = {}
+    stream.seek(0)
+    with closing(load_workbook(filename=stream, read_only=True, data_only=False)) as book:
+        sheet = book.worksheets[0]
+        for number, row in enumerate(sheet.iter_rows(), start=1):
+            for index, cell in enumerate(row):
+                if cell.data_type == "f" and cells[number - 1][index] is None:
+                    address = f"{sheet.title}!{cell.coordinate}"
+                    missing.setdefault(number, []).append((index, address))
+    return missing
 
 
 def _sheet_note(titles: list[str]) -> str:
