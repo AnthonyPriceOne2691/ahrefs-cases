@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -280,7 +281,8 @@ async def fates(session: AsyncSession, run_id: int, *, limit: int) -> list[Proje
     Свёртка та же, что у итогов прогона (`_fold_by_project`): на шаге 2 у одного
     проекта четыре запроса, и счёт по задачам дал бы «проектов 3, пропущено 12»
     — число, которое человеку показать нельзя (урок L13). Причина берётся у той
-    записи, которая исход и определила.
+    записи, которая исход и определила. Расход включает все задачи проекта,
+    в том числе успешно выполненные до остановки или сбоя.
 
     `limit` обязателен: у прогона сотня проектов сегодня и неизвестно сколько
     завтра.
@@ -288,6 +290,9 @@ async def fates(session: AsyncSession, run_id: int, *, limit: int) -> list[Proje
     stmt = select(RunItem).where(RunItem.run_id == run_id).order_by(RunItem.id)
     items = (await session.execute(stmt)).scalars().all()
     decided = _fold_by_project(items)
+    spent: Counter[FateKey] = Counter()
+    for item in items:
+        spent[_fate_key(item)] += item.units_actual
 
     seen: dict[FateKey, ProjectFate] = {}
     for item in items:
@@ -300,7 +305,7 @@ async def fates(session: AsyncSession, run_id: int, *, limit: int) -> list[Proje
             domain=item.raw_domain,
             outcome=outcome,
             reason=item.reason or (previous.reason if previous else ""),
-            units_actual=(previous.units_actual if previous else 0) + item.units_actual,
+            units_actual=spent[key],
             project_deleted=item.project_id is None,
         )
     return list(seen.values())[:limit]
@@ -320,24 +325,27 @@ def _fate_key(item: RunItem) -> FateKey:
     return item.project_ref if item.project_ref is not None else item.raw_domain
 
 
-def _fold_by_project(items: Sequence[RunItem]) -> dict[FateKey, RunItemOutcome]:
-    """Исход **проекта**, а не задачи.
+_OUTCOME_PRIORITY = {
+    RunItemOutcome.FAILED: 3,
+    RunItemOutcome.SKIPPED_ABORTED: 2,
+    RunItemOutcome.OK: 1,
+}
 
-    На шаге 2 у одного проекта четыре запроса, и подсчёт по задачам давал в
-    отчёте «проектов 3, собрано 12» — число, которое нельзя показать человеку.
-    Правило свёртки: одна упавшая задача делает проект упавшим (данные кейса
-    неполны), иначе достаточно одной успешной.
+
+def _fold_by_project(items: Sequence[RunItem]) -> dict[FateKey, RunItemOutcome]:
+    """Выбрать один исход проекта независимо от порядка завершения запросов.
+
+    Сбой важнее остановки. Остановка означает неполный сбор даже при наличии
+    полученного ответа или кэша. Успех важнее штатных пропусков.
+    При равных приоритетах сохраняется первый исход.
     """
     folded: dict[FateKey, RunItemOutcome] = {}
+    priority = _OUTCOME_PRIORITY
     for item in items:
         key = _fate_key(item)
         current = folded.get(key)
-        if current is RunItemOutcome.FAILED:
-            continue
-        if item.outcome is RunItemOutcome.FAILED or current is None:
+        if current is None or priority.get(item.outcome, 0) > priority.get(current, 0):
             folded[key] = item.outcome
-        elif current is not RunItemOutcome.OK and item.outcome is RunItemOutcome.OK:
-            folded[key] = RunItemOutcome.OK
     return folded
 
 

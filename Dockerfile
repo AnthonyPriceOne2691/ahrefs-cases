@@ -71,6 +71,19 @@ COPY scripts ./scripts
 # Шаблон кейса — часть продукта, а не оформление: без него `render` падает
 # `TemplateNotFound`, то есть образ не умеет делать то, ради чего сервис есть.
 COPY templates ./templates
+# Процесс сервиса — не root (Z78). Номер постоянный: по нему выставлены права на
+# том артефактов работающей машины (docs/PROD.md, «Изоляция»). Код остаётся за
+# root — процесс его читает, но не меняет; пишет он в `/app/data`. Каталог создан
+# здесь, потому что новый именованный том берёт владельца из образа. Дом — `/tmp`:
+# туда fontconfig кладёт свой кэш, а остальное в контейнере только для чтения.
+RUN useradd --uid 10001 --user-group --no-create-home --home-dir /tmp \
+        --shell /usr/sbin/nologin app \
+    && install -d -o app -g app /app/data
+USER app
+# Файл клона с правами 0600 под root читался бы, а под `app` уронит контейнер уже
+# на подъёме. Сборка идёт до простоя — пусть падает она и называет файл.
+RUN unreadable="$(find /app ! -readable)"; \
+    [ -z "$unreadable" ] || { echo "не читается под app: $unreadable" >&2; exit 1; }
 
 # --- Фронт, режим разработки -------------------------------------------------
 # Зависимости ставятся в образе и живут в томе (см. компоуз): каталог
@@ -97,6 +110,8 @@ RUN npm run build
 
 # --- Фронт, боевой режим -----------------------------------------------------
 FROM nginx:1.27-alpine AS web
-COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
-COPY deploy/security-headers.conf /etc/nginx/snippets/security-headers.conf
+COPY --chmod=644 deploy/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --chmod=644 deploy/security-headers.conf /etc/nginx/snippets/security-headers.conf
 COPY --from=web-build /app/web/dist /usr/share/nginx/html
+# Не root и здесь (Z78): порт внутри — 8080, временные каталоги — tmpfs компоуза.
+USER nginx

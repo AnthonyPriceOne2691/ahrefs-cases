@@ -26,7 +26,7 @@ from ahrefs_cases.classify.thresholds import load_seed
 from ahrefs_cases.classify.verdicts import classify_all
 from ahrefs_cases.intake.accept import accept
 from ahrefs_cases.intake.csv_source import parse_csv_text
-from ahrefs_cases.storage._enums import Metric, MetricSource, ProjectStatus
+from ahrefs_cases.storage._enums import Group, Metric, MetricSource, ProjectStatus
 from ahrefs_cases.storage.models.metric_point import MetricPoint
 from ahrefs_cases.storage.models.project import Project
 from ahrefs_cases.storage.models.ruleset import Ruleset
@@ -101,6 +101,85 @@ async def _classified(session: AsyncSession, domain: str, growth: float) -> Proj
     await seed_thresholds(session)
     await classify_all(session, source=MetricSource.FIXTURE, today=SETTLED)
     return project
+
+
+async def _delayed_growth(session: AsyncSession, project: Project) -> None:
+    """Трафик достигает порога хороших только через два месяца после конца работ."""
+    months = [date(2025, month, 1) for month in range(1, 13)]
+    months.extend((date(2026, 1, 1), date(2026, 2, 1)))
+    for month in months:
+        baseline = month < date(2025, 3, 1)
+        traffic = 600.0 if month > PERIOD_END else 200.0
+        values = {
+            Metric.ORG_TRAFFIC: 0.0 if baseline else traffic,
+            Metric.REFDOMAINS: 10.0 if baseline else 20.0,
+            Metric.DR: 20.0 if baseline else 27.0,
+        }
+        for metric, value in values.items():
+            session.add(
+                MetricPoint(
+                    project_id=project.id,
+                    metric=metric,
+                    point_date=month,
+                    value=value,
+                    source=MetricSource.FIXTURE,
+                    fetched_at=datetime(2026, 3, 1, tzinfo=UTC),
+                )
+            )
+    await session.flush()
+
+
+async def test_three_rules_meet_in_preview(db_session: AsyncSession) -> None:
+    """Рост с нуля, сдвиг точки Б и два подтверждения вместе дают good без записи."""
+    project = await _project(db_session, "delayed.example.com")
+    await _delayed_growth(db_session, project)
+    today = date(2026, 4, 1)
+    before_status = project.status
+    status = select(Project.status).where(Project.id == project.id)
+    verdicts = select(func.count()).select_from(Verdict)
+    assert await db_session.scalar(verdicts) == 0
+
+    # Без сдвига трафик равен 200. После сдвига он равен 600.
+    # Ссылочные домены выросли на 100 %, DR вырос на 7 пунктов.
+    cases = (
+        ("2026-09-P9", 2, 500.0, 5.0, Group.GOOD),
+        ("2026-09-P10", 0, 500.0, 5.0, Group.MEDIUM),
+        ("2026-09-P11", 2, None, 5.0, Group.MEDIUM),
+        ("2026-09-P12", 2, 500.0, 10.0, Group.MEDIUM),
+    )
+    for version, shift, zero_min, dr_min, expected in cases:
+        thresholds = load_seed()
+        thresholds.version = version
+        thresholds.windows.point_a_months = 2
+        thresholds.windows.point_b_months = 2
+        thresholds.windows.point_b_after_end_months = shift
+        thresholds.windows.pre_start_baseline_months = 0
+        thresholds.good.org_traffic.from_zero_abs_min = zero_min
+        thresholds.good.supporting.refdomains_growth_pct_min = 50.0
+        thresholds.good.supporting.dr_growth_abs_min = dr_min
+        thresholds.good.supporting_required = 2
+        thresholds.medium.org_traffic.from_zero_abs_min = 100.0
+        thresholds.medium.supporting_required = 0
+        payload = thresholds.model_dump(mode="json")
+        db_session.add(
+            Ruleset(version=version, payload=payload, is_active=False, note="тестовая версия")
+        )
+        await db_session.flush()
+
+        report = await preview(db_session, version, source=MetricSource.FIXTURE, today=today)
+
+        assert report.total == 1
+        assert report.missing_data == (), version
+        assert report.changes == ()
+        assert report.unchanged == 0
+        assert len(report.first_time) == 1
+        change = report.first_time[0]
+        assert change.domain == project.domain
+        assert change.before is None
+        assert change.after is expected, version
+        await db_session.flush()
+        assert await db_session.scalar(verdicts) == 0, version
+        assert await db_session.scalar(status) is before_status, version
 
 
 async def test_preview_writes_nothing(db_session: AsyncSession) -> None:

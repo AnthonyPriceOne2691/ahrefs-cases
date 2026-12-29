@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ahrefs_cases.classify import coverage as coverage_module
 from ahrefs_cases.classify import points as points_module
 from ahrefs_cases.classify import series as series_module
-from ahrefs_cases.classify.decision import EndFacts
+from ahrefs_cases.classify.decision import EndFacts, Reason
 from ahrefs_cases.classify.deltas import between
 from ahrefs_cases.classify.rules import Decision, Evidence, decide
 from ahrefs_cases.classify.rulesets import active_ruleset, thresholds_of
@@ -98,7 +98,8 @@ async def compute_verdict(
     """
     thresholds = thresholds_of(ruleset)
     windows = thresholds.windows
-    series = await series_module.load_series(session, project.id, source)
+    conflicts: set[tuple[Metric, date]] = set()
+    series = await series_module.load_series(session, project.id, source, conflicts=conflicts)
 
     next_start = await next_campaign_start(session, project)
     after_end = windows.point_b_after_end_months
@@ -148,6 +149,8 @@ async def compute_verdict(
             else "",
         ),
     )
+    if conflicts:
+        decision = _conflicting_history(conflicts)
     return Computed(
         decision=decision,
         point_a=point_a,
@@ -156,6 +159,21 @@ async def compute_verdict(
         gap=gap,
         source=source,
     )
+
+
+def _conflicting_history(conflicts: set[tuple[Metric, date]]) -> Decision:
+    """По противоречивым значениям нельзя подтвердить группу проекта."""
+    reasons = [
+        Reason(
+            subject="monthly_value_conflict",
+            fact=None,
+            threshold=None,
+            passed=False,
+            note=f"Разные значения метрики {metric.value} за месяц {month:%Y-%m}",
+        )
+        for metric, month in sorted(conflicts, key=lambda item: (item[1], item[0].value))
+    ]
+    return Decision(group=Group.INSUFFICIENT_DATA, score=0.0, reasons=reasons)
 
 
 @dataclass(frozen=True, slots=True)

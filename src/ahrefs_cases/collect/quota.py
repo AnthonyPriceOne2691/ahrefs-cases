@@ -111,13 +111,13 @@ class LiveQuota:
 
 
 def _has_workspace(envelope: dict[str, object]) -> bool:
-    """Есть ли в ответе лимит воркспейса.
+    """Проверять остаток рабочего пространства при наличии любого из его полей.
 
-    Необязателен нарочно: у ключа без воркспейса (а такие тарифы бывают) его
-    отсутствие — не «не знаем остаток», а «второго потолка нет». Требовать эти
-    поля строго значило бы запретить прогоны на тарифе, где всё в порядке.
+    Полное отсутствие пары допускает расчёт по ключу. Если пришло хотя бы одно
+    поле, оба обязательны для расчёта в `_workspace_left`. Неполная пара означает,
+    что остаток неизвестен и начинать сбор нельзя.
     """
-    return _WORKSPACE_LIMIT_KEY in envelope and _WORKSPACE_USED_KEY in envelope
+    return _WORKSPACE_LIMIT_KEY in envelope or _WORKSPACE_USED_KEY in envelope
 
 
 def _workspace_left(envelope: dict[str, object]) -> int:

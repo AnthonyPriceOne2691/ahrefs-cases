@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import TypedDict, Unpack
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,6 +41,7 @@ from ahrefs_cases.collect.plan import (
 from ahrefs_cases.collect.provider import AhrefsProvider
 from ahrefs_cases.collect.quota import QuotaSource, preflight
 from ahrefs_cases.collect.run_journal import (
+    ACTIVE_STATUSES,
     CASE_DATA,
     STAGE1,
     STAGE2,
@@ -58,7 +59,7 @@ from ahrefs_cases.collect.run_report import RunReport
 from ahrefs_cases.collect.scheme import PointWindows
 from ahrefs_cases.storage._enums import RunItemOutcome
 from ahrefs_cases.storage.models.project import Project
-from ahrefs_cases.storage.models.run import Run
+from ahrefs_cases.storage.models.run import Run, RunItem
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +151,12 @@ async def collect_projects(
         raise
 
 
+async def _still_active(session: AsyncSession, run: Run) -> bool:
+    """Перечитать строку под блокировкой до ближайшей записи статуса."""
+    current = await session.get(Run, run.id, populate_existing=True, with_for_update=True)
+    return current is not None and current.status in ACTIVE_STATUSES
+
+
 async def _execute_run(
     session: AsyncSession,
     engine: AhrefsProvider,
@@ -187,12 +194,13 @@ async def _execute_run(
         reserved=await reserved_units(session),
         uncounted=await uncounted_spend(session),
     )
-    if not state.may_start:
-        # Отказ до первого запроса — единственное место, где он что-то стоит.
-        # Проверка по ходу нашла бы нехватку, когда часть units уже потрачена.
-        await reject_run(session, run, state.reason)
+    # Пока считали смету, прогон мог закрыть сторож или отменить оператор.
+    active = await _still_active(session, run)
+    if not active or not state.may_start:
+        if active:
+            await reject_run(session, run, state.reason)
+            logger.warning("collect_run_rejected", extra={"run_id": run.id, "reason": state.reason})
         await session.commit()
-        logger.warning("collect_run_rejected", extra={"run_id": run.id, "reason": state.reason})
         return RunReport(
             run_id=run.id,
             status=run.status.value,
@@ -204,7 +212,7 @@ async def _execute_run(
             points_written=0,
             units_spent=0,
             units_estimated=estimate,
-            error=state.reason,
+            error=run.error,
         )
 
     # Смета пишется в саму строку прогона, а не только в резерв: журнал
@@ -238,8 +246,6 @@ async def _execute_run(
     await session.commit()
 
     points = await execute_tasks(session, engine, run, plan.tasks)
-    await finish_run(session, run)
-    await session.commit()
 
     # После сбора — второй перенос: кампания, чьи месяцы купила соседняя, свои
     # ряды получает только теперь. Без него экономия превращалась бы в дыру:
@@ -251,6 +257,19 @@ async def _execute_run(
         windows=options.windows or PointWindows(),
         today=today,
     )
+    # Купленные точки уже сохранены в execute_tasks. Перенос и итог видны
+    # одновременно. При обрыве до коммита прогон остаётся доступен реаперу.
+    requests = len(plan.tasks)
+    if await _still_active(session, run):
+        await finish_run(session, run)
+    else:
+        # Ответы уже отправленных запросов сохраняются и после остановки.
+        # Причина, время завершения и статус остаются у закрывшего прогон.
+        run.units_actual = await run_spend(session, run.id)
+        completed = select(func.count()).where(RunItem.run_id == run.id)
+        requests = int((await session.execute(completed)).scalar_one())
+        requests -= len(plan.cached) + len(plan.not_started)
+        requests -= await count_outcome(session, run.id, RunItemOutcome.SKIPPED_ABORTED)
     await session.commit()
 
     return RunReport(
@@ -268,7 +287,8 @@ async def _execute_run(
         points_written=points,
         units_spent=await run_spend(session, run.id),
         units_estimated=estimate,
-        requests_made=len(plan.tasks),
+        requests_made=requests,
+        error=run.error,
         requests_saved=await run_saved(session, run.id),
         points_shared=shared + spread,
     )
@@ -427,11 +447,15 @@ async def _fail_run(session: AsyncSession, run: Run, exc: Exception) -> None:
     записи, и попытка сохранить статус упала бы второй ошибкой, затерев первую.
     Уже собранное при этом не теряется — оно зафиксировано чекпойнтами.
     """
+    run_id = run.id
     try:
         await session.rollback()
-        await finish_run(session, run, error=failure_reason(exc))
+        # Откат сбрасывает загруженные атрибуты даже при expire_on_commit=False.
+        await session.refresh(run)
+        if await _still_active(session, run):
+            await finish_run(session, run, error=failure_reason(exc))
         await session.commit()
     except SQLAlchemyError:
         # База недоступна совсем: статус сохранить нечем. Прогон останется в
         # `running` и его подметёт реапер — ради этого случая он и написан.
-        logger.exception("collect_run_status_not_saved", extra={"run_id": run.id})
+        logger.exception("collect_run_status_not_saved", extra={"run_id": run_id})

@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
+from itertools import batched
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ahrefs_cases import config
@@ -18,7 +20,7 @@ from ahrefs_cases.collect.fetch import TaskOutcome, fetch_one
 from ahrefs_cases.collect.plan import CollectTask
 from ahrefs_cases.collect.provider import AhrefsProvider
 from ahrefs_cases.collect.run_journal import store_outcome
-from ahrefs_cases.storage._enums import RunItemOutcome
+from ahrefs_cases.storage._enums import RunItemOutcome, RunStatus
 from ahrefs_cases.storage.models.run import Run
 
 
@@ -32,8 +34,9 @@ async def execute_tasks(
 
     Ф2а писала всё после `gather`: прогон, убитый на семидесятом домене, терял
     данные шестидесяти девяти, за которые units уже списаны. Здесь каждая
-    завершённая задача попадает в базу сразу, а каждые
-    `COLLECT_CHECKPOINT_EVERY` задач фиксируются коммитом.
+    завершённая задача попадает в базу сразу. Порция ограничена числом
+    параллельных запросов и `COLLECT_CHECKPOINT_EVERY`. После её фиксации
+    следующая порция начинается только при актуальном статусе `running`.
 
     Возобновления как отдельного механизма не нужно: следующий прогон увидит
     собранное через кэш и докупит только остаток. Сбой записи или отмена
@@ -82,24 +85,24 @@ async def execute_tasks(
             breaker.record(ok=outcome.outcome is not RunItemOutcome.FAILED)
             return outcome
 
-    running = [asyncio.create_task(one(task)) for task in tasks]
     points = 0
-    try:
-        for done, future in enumerate(asyncio.as_completed(running), start=1):
-            item = await future
-            points += await store_outcome(session, run, item)
-            if done % config.ahrefs.checkpoint_every == 0:
-                # Чекпойнт: прогон, убитый после этой точки, теряет не больше
-                # `checkpoint_every` доменов — за них уже заплачено.
-                await session.commit()
-    except BaseException:
-        # Сбой прогона — конец покупок (Z52): задачи созданы на весь список сразу,
-        # и без отмены они покупали бы ряды, которые уже некому записать. Ушедшие
-        # в сеть отменяются тоже: сессия после сбоя не примет их ответ.
-        for pending in running:
-            pending.cancel()
-        await asyncio.gather(*running, return_exceptions=True)
-        raise
-
-    await session.commit()
+    status = select(Run.status).where(Run.id == run.id)
+    # Задачи, ожидающие семафора, могли бы начать покупки после закрытия
+    # прогона, пока исполнитель сохраняет предыдущие ответы.
+    batch_size = min(config.ahrefs.checkpoint_every, config.ahrefs.max_parallel)
+    for batch in batched(tasks, batch_size):
+        if await session.scalar(status) is not RunStatus.RUNNING:
+            break
+        running = [asyncio.create_task(one(task)) for task in batch]
+        try:
+            for future in asyncio.as_completed(running):
+                item = await future
+                points += await store_outcome(session, run, item)
+            await session.commit()
+        except BaseException:
+            # После сбоя записи сессия уже не сможет принять остальные ответы.
+            for pending in running:
+                pending.cancel()
+            await asyncio.gather(*running, return_exceptions=True)
+            raise
     return points
