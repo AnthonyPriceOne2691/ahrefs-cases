@@ -86,9 +86,10 @@ def _save_pair(directory: Path, project_id: int, svg: str, pdf: bytes) -> None:
     assert saved["pdf_sha256"] == hashlib.sha256(document.read_bytes()).hexdigest()
 
 
-async def test_card_pdf_pair(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+async def _render_pair(
+    monkeypatch: pytest.MonkeyPatch, months: tuple[date, ...]
+) -> tuple[str, str, bytes]:
     """Один набор измерений проходит через обработчик карточки и печать кейса."""
-    months = tuple(date(2025, month, 1) for month in range(3, 7))
     traffic = (1200.0, 2400.0, 1800.0, 3000.0)
     metric = Metric.ORG_TRAFFIC
     series = {metric: dict(zip(months, traffic, strict=True))}
@@ -135,9 +136,38 @@ async def test_card_pdf_pair(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     html = render_html(case)
     assert project.domain in html
     assert html.split("<!-- sheet -->", 1)[1].count(svg) == 1
-    pdf = _print_html(html)
+    return svg, html, _print_html(html)
+
+
+async def test_card_pdf_pair(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    months = tuple(date(2025, month, 1) for month in range(3, 7))
+    svg, html, pdf = await _render_pair(monkeypatch, months)
     _check_colors(svg, html, pdf)
 
     destination = os.environ.get("CASE_PAIR_DIR")
     directory = Path(destination) if destination else tmp_path
-    _save_pair(directory, project.id, svg, pdf)
+    _save_pair(directory, _EXAMPLE, svg, pdf)
+
+
+async def test_card_pdf_pair_with_missing_month(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Май отсутствует в обоих форматах. Апрель и июнь не соединяются."""
+    months = tuple(date(2025, month, 1) for month in (3, 4, 6, 7))
+    svg, html, pdf = await _render_pair(monkeypatch, months)
+    paths = ElementTree.fromstring(svg).findall("{*}path")
+    (stroke,) = [node for node in paths if node.get("stroke-width") == "2.4"]
+    assert stroke.get("d") == "M62.0,123.6 L136.0,67.1 M284.0,95.4 L358.0,38.9"
+    assert html.count(_FILL) == 2
+    fills = [node.attrib["d"] for node in paths if node.get("fill", "").startswith("url(")]
+    assert fills == [
+        "M62.0,123.6 L136.0,67.1 L136.0,180.0 L62.0,180.0 Z",
+        "M284.0,95.4 L358.0,38.9 L358.0,180.0 L284.0,180.0 Z",
+    ]
+    # Векторные команды печати проверяются независимо от разбора SVG.
+    left = rb"62(?:\.0+)?\s+123\.60*\s+m\s+136(?:\.0+)?\s+67\.10*\s+l"
+    right = rb"284(?:\.0+)?\s+95\.40*\s+m\s+358(?:\.0+)?\s+38\.90*\s+l"
+    assert re.search(left + rb"\s+" + right, pdf)
+    assert not re.search(rb"136(?:\.0+)?\s+67\.10*\s+l\s+284(?:\.0+)?\s+95\.40*\s+l", pdf)
+    for line, end, start in ((left, b"136", b"62"), (right, b"358", b"284")):
+        base = rb"(?:\.0+)?\s+180(?:\.0+)?\s+l\s+"
+        assert re.search(line + rb"\s+" + end + base + start + base + rb"h\b", pdf)
+    assert _gradients(pdf)[("#2a78d6", "#fcfcfb")] >= 2

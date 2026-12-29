@@ -130,10 +130,20 @@ def test_missing_month_is_not_interpolated() -> None:
         [_series("org_traffic", [10.0, 20.0, 40.0, 50.0, 60.0], months)], period_start=months[0]
     )
 
-    path = re.search(r'd="(M[^"]+)" fill="none"', svg)  # сама линия, не заливка
-    assert path is not None
-    assert path.group(1).count("L") == 4  # пять точек — четыре отрезка
-    assert "C" not in path.group(1)  # кривых Безье нет, значит нет и сглаживания
+    paths = ElementTree.fromstring(svg).findall("{*}path")
+    strokes = [node.attrib["d"] for node in paths if node.get("fill") == "none"]
+    # Четвёртый отрезок соединял февраль с апрелем через неизмеренный март.
+    first = "M62.0,156.5 L121.2,133.0"
+    second = "M239.6,86.0 L298.8,62.4 L358.0,38.9"
+    assert strokes == [f"{first} {second}"] * 4
+    assert strokes[0].count("L") == 3
+    assert strokes[0].count("M") == 2
+    assert "C" not in strokes[0]
+    fills = [node.attrib["d"] for node in paths if node.get("fill", "").startswith("url(")]
+    assert fills == [
+        f"{first} L121.2,180.0 L62.0,180.0 Z",
+        f"{second} L358.0,180.0 L239.6,180.0 Z",
+    ]
 
 
 def test_calendar_axis_preserves_missing_month_and_work_boundaries() -> None:
@@ -192,6 +202,11 @@ def test_calendar_axis_keeps_empty_period_across_years(
     paths = root.findall("{*}path")
     (stroke,) = [node for node in paths if node.get("stroke-width") == "2.4"]
     assert re.findall(r"[ML]([\d.]+),", stroke.attrib["d"]) == ["62.0", "259.3", "358.0"]
+    assert stroke.attrib["d"] == "M62.0,133.0 M259.3,86.0 L358.0,38.9"
+    fills = [node.attrib["d"] for node in paths if node.get("fill", "").startswith("url(")]
+    assert fills == ["M259.3,86.0 L358.0,38.9 L358.0,180.0 L259.3,180.0 Z"]
+    (dot,) = [node for node in root.findall("{*}circle") if node.get("r") == "1.2"]
+    assert (dot.get("cx"), dot.get("cy")) == ("62.0", "133.0")
 
 
 @pytest.mark.parametrize(

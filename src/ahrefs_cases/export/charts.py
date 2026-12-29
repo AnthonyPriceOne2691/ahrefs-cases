@@ -39,7 +39,7 @@ from ahrefs_cases.export.axis import (
     month_ticks,
     window_band,
 )
-from ahrefs_cases.export.chart_gradients import curve_gradient, gradient_fill
+from ahrefs_cases.export.chart_gradients import curve_gradient, curve_paths
 from ahrefs_cases.export.grouping import Grouping, cut_after, regroup, regroup_window
 from ahrefs_cases.export.grouping import period_start as grouping_start
 from ahrefs_cases.export.labels import DIGIT_WIDTH, INK, Mark, mark_glyph, spread
@@ -302,17 +302,13 @@ def _curve(
         values[0] = starts_at
     if ends_at is not None and values:
         values[-1] = ends_at
+    positions = {month: index for index, month in enumerate(months)}
     coords = [
-        (_x(month, months), _y(value, top))
+        (positions[month], _x(month, months), _y(value, top))
         for (month, _), value in zip(item.points, values, strict=True)
     ]
-    line = " ".join(
-        f"{'M' if index == 0 else 'L'}{x:.1f},{y:.1f}" for index, (x, y) in enumerate(coords)
-    )
-    parts = []
-    if filled:
-        base = _HEIGHT - _BOTTOM
-        parts.append(gradient_fill(item.subject, line, coords[0][0], coords[-1][0], base))
+    line, underlay = curve_paths(item.subject, coords, color, _HEIGHT - _BOTTOM, filled=filled)
+    parts = [underlay]
     # Ореол — две широкие полупрозрачные обводки: размытие фильтром WeasyPrint
     # не рисует, а тень линии нужна ровно для ощущения объёма.
     parts.extend(
@@ -372,14 +368,12 @@ def _point_mark(
     ничего (`classify/points.py`), — поэтому рисунок стал показывать ТО ЖЕ, что
     таблица: уровень точки внутри своего окна (Z32).
 
-    Кружок Б стоит на последнем узле своего ряда. Месяц задаёт положение
-    по горизонтали, а значение вердикта задаёт высоту и подпись.
+    Кружки А и Б стоят на первом и последнем узлах своего ряда. Месяц задаёт
+    положение по горизонтали, а значение вердикта задаёт высоту и подпись.
     """
     present = [month for month in window if month in months]
     if not present or value is None:
         return "", None
-    field_left, field_right = _LEFT, _WIDTH - _RIGHT
-    window_left = min(max(_x(present[0], months), field_left), field_right)
     y = _y(value, top)
     color = SUBJECT_COLORS[item.subject]
     # Подпись точки — тем же форматтером, что таблица А → Б и текст: свой `round`
@@ -387,8 +381,8 @@ def _point_mark(
     # «1 001» в таблице того же листа (Z63, класс L142).
     body = number(value)
     width = len(body) * DIGIT_WIDTH
-    # Общая ось может продолжаться после последнего измерения этой метрики.
-    edge = window_left if side == "end" else _x(item.points[-1][0], months)
+    # Общая ось может быть шире собственного ряда метрики с обеих сторон.
+    edge = _x(item.points[0 if side == "end" else -1][0], months)
     glyph = mark_glyph(edge, y, color)
     # Подпись уходит от линии: у конца — вправо, в свободное поле; у начала —
     # влево, потому что справа от него сразу идёт кривая. Не помещается —
