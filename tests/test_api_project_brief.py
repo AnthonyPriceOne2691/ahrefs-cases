@@ -24,7 +24,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
-from tests.owned_rows import delete_owned
+from tests.owned_rows import delete_owned, isolated_ruleset
 
 from ahrefs_cases import config
 from ahrefs_cases.api import security
@@ -38,6 +38,7 @@ from ahrefs_cases.storage.brief import FIELDS
 
 PASSWORD = "очень-длинный-пароль"
 DOMAIN = "card.brief.example"
+RULESET = "тест-бриф-проекта-api"
 CLERK, REVOKED = "clerk@brief.test.local", "revoked@brief.test.local"
 ANNA = "anna@brief.test.local"
 PEOPLE: dict[str, tuple[UserGroup, dict[str, bool]]] = {
@@ -110,8 +111,14 @@ async def _seed(session: AsyncSession) -> int:
 @pytest.fixture
 def project_id(migrated_db: None, writer: Callable[[Ask], Any]) -> Iterator[int]:
     writer(_cleanup)
-    yield writer(_seed)
-    writer(_cleanup)
+    undo = isolated_ruleset(writer, RULESET)
+    try:
+        yield writer(_seed)
+    finally:
+        try:
+            writer(_cleanup)
+        finally:
+            undo()
 
 
 def _point(at: str, traffic: float) -> dict[str, Any]:
@@ -294,6 +301,7 @@ def test_card_knows_what_the_verdict_tells(
     card = _card(client, project_id)
     known = card["brief_known"]
 
+    assert card["verdict"]["ruleset_version"] == RULESET
     assert card["verdict"]["comparison"][0]["before"] == 2487.0
     assert known["project_kind"] == "Рост существующего сайта (трафик на старте — 2\u00a0487)"
     assert known["result_weight"] == "Высокая (группа «хороший»)"  # M133
