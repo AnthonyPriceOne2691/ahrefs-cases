@@ -14,8 +14,10 @@ import asyncio
 import os
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import unquote
+from zipfile import ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -162,12 +164,23 @@ def test_pack_download_without_archive_is_404(client: TestClient, out_dir: Path)
 def test_pack_download_returns_the_file(client: TestClient, out_dir: Path) -> None:
     """E12: отдаётся тот самый ZIP и под тем же именем, что лежит на диске."""
     archive = out_dir / "кейсы-2026-09-11.zip"
-    archive.write_bytes("PK\x03\x04пачка кейсов".encode())
+    expected = {
+        "alpha.example — Кейс.pdf": b"%PDF-1.7\nalpha\n%%EOF",
+        "beta.example — Кейс.pdf": b"%PDF-1.7\nbeta\n%%EOF",
+    }
+    with ZipFile(archive, "w") as pack:
+        for name, content in expected.items():
+            pack.writestr(name, content)
 
     response = client.get("/api/cases/pack/download", headers=_token(client))
 
     assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
     assert response.content == archive.read_bytes()
+    with ZipFile(BytesIO(response.content)) as downloaded:
+        assert downloaded.namelist() == list(expected)
+        for name, content in expected.items():
+            assert downloaded.read(name) == content
     # Имя кириллическое, и в заголовке оно уезжает процентами (RFC 5987).
     # Спрашиваем про имя, которое увидит человек, а не про его кодировку.
     assert "кейсы-2026-09-11.zip" in unquote(response.headers["content-disposition"])
