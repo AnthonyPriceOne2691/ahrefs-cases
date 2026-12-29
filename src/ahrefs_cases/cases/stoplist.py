@@ -155,9 +155,11 @@ def check(case: CaseData) -> tuple[Hit, ...]:
     Возвращает **все** совпадения, а не первое: PR-отдел решает по полному
     списку того, что и где упомянуто, а не по первому слову.
     """
+    # Поиск города и сравнение с доменом используют одно представление IDNA.
+    title = to_unicode(case.title.casefold())
     fields = {
         "гео": case.geo,
-        "заголовок": case.title,
+        "заголовок": title,
         "ниша": case.niche,
         "услуга": case.service,
         "текст": case.narrative,
@@ -182,7 +184,7 @@ def check(case: CaseData) -> tuple[Hit, ...]:
         hits.extend(_scan("подпись скрина", image.caption))
     # У старых кейсов и предпросмотра заголовок может отличаться от домена.
     domain = to_unicode(case.domain.casefold())
-    if domain and domain != to_unicode(case.title.casefold()):
+    if domain and domain != title:
         hits.extend(_scan("домен", domain))
     hits.extend(_scan("владелец", case.owner))
     return tuple(hits)

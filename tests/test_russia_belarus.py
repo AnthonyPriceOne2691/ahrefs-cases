@@ -271,6 +271,25 @@ def test_same_domain_and_title_do_not_duplicate_the_note() -> None:
     assert stoplist.pr_note(case) == "заголовок: «рф»"
 
 
+def test_identical_punycode_title_and_domain_mark_the_city_once() -> None:
+    encoded = "казань.example".encode("idna").decode("ascii")
+    case = _case(encoded, domain=encoded)
+    assert stoplist.check(case) == (stoplist.Hit("заголовок", "казань"),)
+
+
+def test_unicode_and_punycode_city_names_are_equivalent() -> None:
+    readable = "казань.example"
+    encoded = readable.encode("idna").decode("ascii")
+    for title, domain in ((readable, encoded), (encoded, readable)):
+        case = _case(title, domain=domain)
+        assert stoplist.check(case) == (stoplist.Hit("заголовок", "казань"),)
+
+
+def test_punycode_title_marks_the_city_without_a_project_domain() -> None:
+    encoded = "гомель.example".encode("idna").decode("ascii")
+    assert stoplist.check(_case(encoded)) == (stoplist.Hit("заголовок", "гомель"),)
+
+
 def test_new_checks_cover_owner_and_brief_without_changing_geo_priority() -> None:
     case = _case("shop.example", geo="RU", owner="Яндекс", brief={"goals": "Kazan"})
     assert stoplist.pr_note(case) == "гео: «RU»; бриф: goals: «kazan»; владелец: «яндекс»"
