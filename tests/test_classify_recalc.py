@@ -140,10 +140,12 @@ async def test_recalc_matches_preview(db_session: AsyncSession) -> None:
     assert shown.total == 3
     assert shown.unchanged == 0
     assert shown.first_time == ()
-    assert len(shown.changes) == 2
+    assert len(shown.changes) == 3
+    assert len(shown.changes) + len(shown.first_time) + shown.unchanged == shown.total
     assert {item.domain: (item.before, item.after) for item in shown.changes} == {
         falling.domain: (Group.MEDIUM, Group.POOR),
         rising.domain: (Group.POOR, Group.MEDIUM),
+        partial.domain: (Group.MEDIUM, Group.INSUFFICIENT_DATA),
     }
     (missing,) = shown.missing_data
     assert missing.domain == partial.domain
@@ -162,9 +164,10 @@ async def test_recalc_matches_preview(db_session: AsyncSession) -> None:
     assert {row.project_id: row.group for row in written} == {
         falling.id: predicted[falling.domain],
         rising.id: predicted[rising.domain],
-        partial.id: Group.INSUFFICIENT_DATA,
+        partial.id: predicted[partial.domain],
     }
     incomplete = next(row for row in written if row.project_id == partial.id)
+    assert incomplete.group is Group.INSUFFICIENT_DATA
     blockers = [
         check for check in incomplete.reasons["checks"] if check["decisive"] and not check["passed"]
     ]
