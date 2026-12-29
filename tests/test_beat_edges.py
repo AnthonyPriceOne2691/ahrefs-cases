@@ -59,7 +59,7 @@ async def test_beat_disk_full(
     assert sweep.await_args_list == [call(connection), call(connection)]
     assert sleep.await_args_list == [call(reaper.TICK_SEC), call(reaper.TICK_SEC)]
     assert writes == [str(NOW), str(NOW)]
-    assert beat.read_text() == str(NOW)
+    assert await asyncio.to_thread(beat.read_text) == str(NOW)
     errors = [record for record in caplog.records if record.name == reaper.__name__]
     assert len(errors) == 1
     assert errors[0].getMessage() == "reaper_beat_write_failed"
@@ -67,7 +67,11 @@ async def test_beat_disk_full(
     assert errors[0].exc_info[1] is disk_error
 
 
-def test_beat_future(beat: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_beat_future(
+    beat: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """После перевода часов на час назад прежняя отметка не подтверждает здоровье."""
     reaper._beat()
     assert beat.read_text() == str(NOW)
