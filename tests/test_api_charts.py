@@ -290,8 +290,9 @@ def test_web_and_pdf_draw_the_same_picture(client: TestClient) -> None:
             # Точки А и Б подписывают полосы окон, и в прямой вызов они идут те
             # же, что берёт обработчик: иначе сравнение поймало бы не
             # расхождение рисунков, а разницу аргументов.
-            verdict = await _active_verdict(session, project_id)
+            ruleset, verdict = await _active_verdict(session, project_id)
             assert verdict is not None
+            assert verdict.ruleset_id == ruleset.id
             return curve_blocks(
                 chart_series(series),
                 period_start=date(2025, 2, 1),

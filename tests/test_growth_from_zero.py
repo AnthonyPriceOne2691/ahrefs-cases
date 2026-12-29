@@ -97,6 +97,44 @@ def test_growth_from_zero_below_good_threshold(
     assert reasons["medium.org_traffic_from_zero"].passed is medium_passed
 
 
+def test_zero_growth_edges() -> None:
+    """Пороги роста с нуля включительны. Без измерения в А рост определить нельзя."""
+    rules = _rules(good=500.0, medium=100.0)
+    a = _point(START, 0.0, 10.0, None)
+    for after, expected, name, threshold, passed in (
+        (500.0, Group.GOOD, "good", 500.0, True),
+        (499.0, Group.MEDIUM, "good", 500.0, False),
+        (100.0, Group.MEDIUM, "medium", 100.0, True),
+        (99.0, Group.POOR, "medium", 100.0, False),
+    ):
+        b = _point(END, after, 20.0, None)
+        deltas = between(a, b)
+        traffic = deltas.metric(Metric.ORG_TRAFFIC)
+        assert traffic is not None
+        assert traffic.absolute == after
+        assert traffic.pct is None
+
+        decision = decide(deltas, b, months_after_start=12, max_gap_months=0, thresholds=rules)
+        assert decision.group is expected, after
+        reasons = _reasons(decision)
+        reason = reasons[f"{name}.org_traffic_from_zero"]
+        assert (reason.fact, reason.threshold) == (after, threshold)
+        assert reason.passed is passed
+        assert reason.decisive
+        assert not any(key.endswith(".org_traffic_pct") for key in reasons)
+
+    missing_a = Point(at=START, values={Metric.REFDOMAINS: 10.0}, derived={}, months_used=2)
+    b = _point(END, 500.0, 20.0, None)
+    deltas = between(missing_a, b)
+    assert deltas.metric(Metric.ORG_TRAFFIC) is None
+    decision = decide(deltas, b, months_after_start=12, max_gap_months=0, thresholds=rules)
+    assert decision.group is Group.INSUFFICIENT_DATA
+    reasons = _reasons(decision)
+    assert reasons["org_traffic"].fact is None
+    assert not reasons["org_traffic"].passed
+    assert not any(key.endswith(".org_traffic_from_zero") for key in reasons)
+
+
 def test_supporting_metrics_from_zero_are_not_counted() -> None:
     """M163: ссылающиеся домены и ключи в топ-10 с нуля процента не имеют — «хороший» не набран."""
     decision = _decide((0.0, 640.0), refdomains=(0.0, 15.0), top10=(0.0, 40.0))

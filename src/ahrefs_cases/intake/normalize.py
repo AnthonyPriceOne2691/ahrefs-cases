@@ -48,14 +48,14 @@ def normalize_domain(raw: str) -> str | DomainRejected:
     if not host:
         return DomainRejected(RejectReason.INVALID_DOMAIN, raw)
 
-    if _is_ip(host):
-        return DomainRejected(RejectReason.IP_ADDRESS, host)
-
     ascii_host = _to_ascii(host)
     if ascii_host is None:
         return DomainRejected(RejectReason.INVALID_DOMAIN, raw)
 
     ascii_host = _drop_www(ascii_host)
+    if _is_ip(ascii_host):
+        return DomainRejected(RejectReason.IP_ADDRESS, ascii_host)
+
     if len(ascii_host) > _MAX_HOST_LEN or not _HOST_RE.match(ascii_host):
         return DomainRejected(RejectReason.INVALID_DOMAIN, raw)
 
@@ -70,7 +70,8 @@ def _host_part(value: str) -> str:
     в выгрузках встречаются, и обходить их пришлось бы теми же строковыми
     операциями, только через ветвление.
     """
-    host = value.split("//", 1)[-1]
+    # Двойной слеш внутри пути или параметров не меняет хост.
+    host = re.sub(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?//", "", value)
     host = host.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
     host = host.rsplit("@", 1)[-1]
     host = host.split(":", 1)[0]

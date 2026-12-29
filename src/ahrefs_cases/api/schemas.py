@@ -38,6 +38,8 @@ class ProjectRow(BaseModel):
     ответ, а не пустота: докупить историю и запустить классификацию."""
 
     score: float | None = None
+    period_note: str | None = None
+    """Предупреждение о группе, рассчитанной до изменения периода работ."""
 
 
 class ReasonRow(BaseModel):
@@ -88,11 +90,8 @@ class VerdictView(BaseModel):
     ruleset_version: str
     decided_at: datetime
     points_note: str = ""
-    """Почему «стало» в таблице и конец кривой — разные числа.
-
-    Фраза приходит с сервера, а не пишется на фронте: она же печатается в PDF
-    (`export.html_renderer.POINTS_NOTE`), и вторая копия разошлась бы с первой —
-    лист и экран начали бы объяснять одно и то же разными словами (Z32)."""
+    """Общее с PDF пояснение расхождения таблицы и кривой (Z32).
+    Карточка дополняет его предупреждением о смене периода работ."""
 
     reasons: list[ReasonRow]
     point_a: dict[str, float]
@@ -183,9 +182,9 @@ class PackView(BaseModel):
     note: str
     """Что видит человек: когда собрана пачка, почему её нет или не отдаём."""
 
-    outdated: Literal["project_deleted"] | None = None
-    """Почему пачку не отдают: `project_deleted` — в ней кейс удалённого проекта
-    (копия PDF в архиве пережила удаление). Лечится пересборкой кейсов."""
+    outdated: Literal["project_deleted", "publication_revoked"] | None = None
+    """Пачку нужно пересобрать после удаления проекта (`project_deleted`)
+    или отзыва разрешения на публикацию публичной сборки (`publication_revoked`)."""
 
 
 class ProjectDeletion(BaseModel):

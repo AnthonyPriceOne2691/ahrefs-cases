@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import sys
 import time
 from collections.abc import Callable
@@ -67,6 +68,8 @@ GRACE = timedelta(seconds=60)
 
 BEAT = Path("/tmp/ahrefs-cases-reaper.beat")  # noqa: S108 — отметка внутри своего контейнера
 BEAT_STALE_SEC = 3 * TICK_SEC
+BEAT_FUTURE_SEC = 5
+"""Допустимое опережение отметки при небольшой коррекции системных часов."""
 
 TAIL = (
     "Закрыт реапером: резерв units освобождён, собранное до последнего чекпойнта "
@@ -96,11 +99,10 @@ def judge(state: JobState) -> tuple[Liveness, str]:
     """Жива ли задача прогона, и если нет — почему, словами для строки прогона."""
     if not state.found:
         return Liveness.DEAD, "задачи прогона нет в очереди — она потеряна"
-    if state.status in _WAITING:
+    running = state.status == JobStatus.STARTED
+    if state.status in _WAITING or (running and state.worker_alive):
         return Liveness.ALIVE, ""
-    if state.status == JobStatus.STARTED:
-        if state.worker_alive:
-            return Liveness.ALIVE, ""
+    if running:
         return (
             Liveness.DEAD,
             "воркер, взявший задачу, исчез — перезапуск контейнера или выкатка посреди прогона",
@@ -109,7 +111,9 @@ def judge(state: JobState) -> tuple[Liveness, str]:
         return Liveness.DEAD, (
             f"задача упала: {state.error}" if state.error else "задача упала без записанной причины"
         )
-    return Liveness.DEAD, f"задача кончилась ({state.status}), а прогон так и не закрыт"
+    if state.status in {JobStatus.FINISHED, JobStatus.CANCELED, JobStatus.STOPPED}:
+        return Liveness.DEAD, f"задача кончилась ({state.status}), а прогон так и не закрыт"
+    return Liveness.UNKNOWN, ""
 
 
 def status_text(status: JobStatus | None) -> str:
@@ -177,7 +181,7 @@ def _asker(connection: Redis) -> Callable[[str], tuple[Liveness, str]]:
 
 
 async def sweep(connection: Redis) -> list[int]:
-    """Один проход: сначала по возрасту, потом по живости задачи."""
+    """Без ключа проверяем возраст, с ключом решение принимает очередь."""
     now = datetime.now(UTC)
     async with get_sessionmaker()() as session:
         stale = await reap_stale_runs(session, now=now)
@@ -214,7 +218,10 @@ async def _forever() -> None:
             # и проверка здоровья покажет, что реапер ослеп, а не молчит довольный.
             logger.exception("reaper_sweep_failed", extra={"error": str(exc)})
         else:
-            await asyncio.to_thread(_beat)
+            try:
+                await asyncio.to_thread(_beat)
+            except OSError as exc:
+                logger.exception("reaper_beat_write_failed", extra={"error": str(exc)})
         await asyncio.sleep(TICK_SEC)
 
 
@@ -229,6 +236,14 @@ def check() -> int:
     except (OSError, ValueError) as exc:
         logger.warning("reaper_beat_missing", extra={"error": str(exc)})
         print(f"нет отметки реапера: {exc}", file=sys.stderr)
+        return 1
+    if not math.isfinite(age):
+        logger.warning("reaper_beat_invalid", extra={"age_sec": str(age)})
+        print("некорректное время отметки реапера", file=sys.stderr)
+        return 1
+    if age < -BEAT_FUTURE_SEC:
+        logger.warning("reaper_beat_future", extra={"age_sec": age})
+        print(f"отметка реапера опережает часы на {-age:g} с", file=sys.stderr)
         return 1
     if age > BEAT_STALE_SEC:
         logger.warning("reaper_beat_stale", extra={"age_sec": int(age)})

@@ -7,6 +7,7 @@ non-functional — пороги берутся из базы, а не из фа�
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import httpx
@@ -21,13 +22,20 @@ from ahrefs_cases.classify.rulesets import (
     seed_thresholds,
     thresholds_of,
 )
+from ahrefs_cases.classify.series import load_series, max_gap_months, months_covered
 from ahrefs_cases.classify.thresholds import ThresholdsError
-from ahrefs_cases.classify.verdicts import classify_all, classify_project, source_mismatch
+from ahrefs_cases.classify.verdicts import (
+    classify_all,
+    classify_project,
+    compute_verdict,
+    source_mismatch,
+)
 from ahrefs_cases.collect.fixtures.provider import AhrefsFixture
 from ahrefs_cases.collect.runner import collect_all, collect_stage2
 from ahrefs_cases.intake.accept import accept
 from ahrefs_cases.intake.csv_source import parse_csv_text
-from ahrefs_cases.storage._enums import Group, MetricSource, ProjectStatus
+from ahrefs_cases.storage._enums import Group, Metric, MetricSource, ProjectStatus
+from ahrefs_cases.storage.models.metric_point import MetricPoint
 from ahrefs_cases.storage.models.project import Project
 from ahrefs_cases.storage.models.ruleset import Ruleset
 from ahrefs_cases.storage.models.verdict import Verdict
@@ -278,6 +286,69 @@ async def test_verdict_records_the_source_it_was_computed_from(
     await db_session.flush()
     await db_session.refresh(verdict)
     assert verdict.source is MetricSource.LIVE
+
+
+def test_two_dates_in_one_month_have_no_negative_gap() -> None:
+    january = [date(2025, 1, 1), date(2025, 1, 15)]
+    series = {Metric.ORG_TRAFFIC: dict.fromkeys(january, 10.0)}
+
+    assert months_covered(series, Metric.ORG_TRAFFIC) == [date(2025, 1, 1)]
+    assert max_gap_months(january) == 0
+    assert max_gap_months([*january, date(2025, 4, 1)]) == 2
+
+
+async def _add_january_duplicate(session: AsyncSession, project: Project, delta: float) -> None:
+    source = MetricSource.FIXTURE
+    series = await load_series(session, project.id, source)
+    value = series[Metric.ORG_TRAFFIC][date(2025, 1, 1)]
+    session.add(
+        MetricPoint(
+            project_id=project.id,
+            metric=Metric.ORG_TRAFFIC,
+            point_date=date(2025, 1, 15),
+            value=value + delta,
+            source=source,
+            country="US",
+        )
+    )
+    await session.flush()
+
+
+async def test_equal_saved_dates_count_as_one_month(db_session: AsyncSession) -> None:
+    project = (await _prepare(db_session, ["d0.example.com"]))[0]
+    ruleset = await seed_thresholds(db_session)
+    source = MetricSource.FIXTURE
+    before = await compute_verdict(db_session, project, ruleset, source=source, today=SETTLED)
+
+    await _add_january_duplicate(db_session, project, 0.0)
+    after = await compute_verdict(db_session, project, ruleset, source=source, today=SETTLED)
+
+    assert after.months == before.months
+    assert after.months.count(date(2025, 1, 1)) == 1
+    assert after.point_a == before.point_a
+    assert after.decision == before.decision
+
+
+async def test_saved_month_conflict_is_explained_in_verdict(db_session: AsyncSession) -> None:
+    project = (await _prepare(db_session, ["d0.example.com"]))[0]
+    ruleset = await seed_thresholds(db_session)
+    source = MetricSource.FIXTURE
+    await _add_january_duplicate(db_session, project, 1.0)
+
+    computed = await compute_verdict(db_session, project, ruleset, source=source, today=SETTLED)
+    assert [m for m in computed.months if (m.year, m.month) == (2025, 1)] == [date(2025, 1, 1)]
+    decision = await classify_project(db_session, project, ruleset, source=source, today=SETTLED)
+    await db_session.flush()
+
+    assert decision.group is Group.INSUFFICIENT_DATA
+    reason = next(r for r in decision.reasons if r.subject == "monthly_value_conflict")
+    assert not reason.passed
+    assert reason.decisive
+    assert "2025-01" in reason.note
+    assert "org_traffic" in reason.note
+    verdict = (await db_session.execute(select(Verdict))).scalars().one()
+    assert verdict.group is Group.INSUFFICIENT_DATA
+    assert verdict.reasons["checks"] == decision.reasons_json()
 
 
 def test_source_mismatch_names_what_did_not_match() -> None:

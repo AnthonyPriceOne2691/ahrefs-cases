@@ -203,10 +203,8 @@ def test_brief_names_the_month_of_point_a_when_it_is_later_than_the_start() -> N
         _case(YOUNG.period, YOUNG.window_a, YOUNG.window_b, before=0.0), "Вид проекта"
     )
 
-    assert young == (
-        f"Рост существующего сайта (трафик в 09.2025, первом месяце данных Ahrefs, — {number(BEFORE)})"
-    )
-    assert launch == "Запуск нового сайта (в 09.2025, первом месяце данных Ahrefs, трафика не было)"
+    assert young == f"Рост существующего сайта (трафик в точке А, с 09.2025, — {number(BEFORE)})"
+    assert launch == "Запуск нового сайта (в точке А, с 09.2025, трафика не было)"
     assert _brief_row(FULL, "Вид проекта") == (
         f"Рост существующего сайта (трафик на старте — {number(BEFORE)})"
     )

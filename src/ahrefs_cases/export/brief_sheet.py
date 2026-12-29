@@ -18,7 +18,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from ahrefs_cases.cases.format import growth
+from ahrefs_cases.cases.format import growth, shows_growth
 from ahrefs_cases.cases.model import CaseData, late_point_a
 from ahrefs_cases.export.brief_known import BriefFacts, known_for
 from ahrefs_cases.storage._enums import Metric
@@ -67,7 +67,9 @@ def _growth(case: CaseData) -> str:
 
     K = 0 — точка Б на конце работ, как без сдвига: хвост ничего бы не сообщил.
     """
-    shown = "; ".join(f"{change.label} {growth(change)}" for change in case.changes if change.grew)
+    shown = "; ".join(
+        f"{change.label} {growth(change)}" for change in case.changes if shows_growth(change)
+    )
     end = case.after_end
     if shown and end is not None and end.went > 0:
         return f"{shown} — через {end.went} мес. после конца работ"

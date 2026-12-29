@@ -203,6 +203,70 @@ def test_short_and_general_words_do_not_win(niche: str, topic: str) -> None:
     assert _known(niche=niche)["topic"] == topic
 
 
+# Ручная разметка до исправления словаря. None означает сохранение исходной ниши.
+HAND_LABELLED_TOPICS: dict[str, str | None] = {
+    "игристое вино": None,
+    "кинологический клуб": None,
+    "авиазапчасти": None,
+    "игристые вина": None,
+    "авиастроение": None,
+    "настольные игры": "entertainment",
+    "игровые приставки": "entertainment",
+    "кино": "entertainment",
+    "кинотеатр": "entertainment",
+    "кинофестиваль": "entertainment",
+    "авиабилеты": "travel",
+    "авиаперелёты": "travel",
+    "авиакомпания": "travel",
+    "туры в Испанию": "travel",
+    "отели": "travel",
+    "одежда для детей": "fashion",
+    "обувь": "fashion",
+    "медицинская клиника": "health",
+    "аптека": "health",
+    "ипотека": "finance",
+    "кредитование": "finance",
+    "автозапчасти": "auto",
+    "зимние шины": "auto",
+    "корм для кошек": "pets",
+    "зоомагазин": "pets",
+    "косметика": "beauty",
+    "маникюр": "beauty",
+    "спортивное оборудование": "sport",
+    "фитнес-клуб": "sport",
+    "доставка еды": "food",
+    "кофейня": "food",
+    "онлайн-школа": "education",
+    "детский сад": "education",
+    "вязание": "hobby",
+    "рыбалка": "hobby",
+    "облачный сервис": "it",
+    "автоматизация бизнеса": "it",
+    "промышленное оборудование": "industry",
+    "садовая мебель": "home",
+    "доменные имена": None,
+}
+
+
+def test_hand_labelled_niche_count() -> None:
+    assert len(HAND_LABELLED_TOPICS) == 40
+
+
+@pytest.mark.parametrize(("niche", "key"), list(HAND_LABELLED_TOPICS.items()))
+def test_topic_matches_hand_labelled_niche(niche: str, key: str | None) -> None:
+    labels = {choice.key: choice.label for choice in TOPICS}
+    fallback = f"{niche} (ниша из файла)"
+    expected = f"{labels[key]} (по нише «{niche}»)" if key is not None else fallback
+    assert _known(niche=niche).get("topic") == expected, niche
+
+
+def test_manual_topic_and_project_kind_survive_late_point_a() -> None:
+    brief = {"topic": "food", "project_kind": "recovery"}
+    known = _known(brief, niche="игристое вино", point_a_from=date(2026, 6, 1))
+    assert "topic" not in known
+    assert "project_kind" not in known
+
+
 def test_filled_item_is_not_substituted() -> None:
     """M136: заполненный специалистом пункт сервис не подменяет; лист печатает каждый подставленный."""
     full = _known(niche="интернет-магазин одежды", work_volume=120)

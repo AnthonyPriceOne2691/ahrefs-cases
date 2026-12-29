@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from ahrefs_cases.collect.ahrefs_transport import AhrefsHTTPError, AhrefsUnavailableError
 from ahrefs_cases.collect.bought import tail_start
 from ahrefs_cases.collect.cache import TAIL_EMPTY
+from ahrefs_cases.collect.live import PaidResponseError
 from ahrefs_cases.collect.plan import CollectTask
 from ahrefs_cases.collect.provider import AhrefsProvider, HistoryRequest, HistoryResult
 from ahrefs_cases.storage._enums import RunItemOutcome
@@ -42,12 +43,29 @@ class TaskOutcome:
     outcome: RunItemOutcome
     reason: str = ""
     result: HistoryResult | None = None
+    failed_charge: HistoryResult | None = None
+    """Подтверждённое списание за ответ, который не удалось разобрать."""
 
 
 async def fetch_one(provider: AhrefsProvider, task: CollectTask) -> TaskOutcome:
     """Один запрос. Исключение здесь — исход задачи, а не конец прогона."""
     try:
         result = await provider.fetch_history(task.spec, task.request)
+    except PaidResponseError as exc:
+        logger.exception(
+            "collect_paid_response_invalid",
+            extra={
+                "domain": task.domain,
+                "endpoint": task.spec.name,
+                "units_actual": exc.charge.units_actual,
+            },
+        )
+        return TaskOutcome(
+            task=task,
+            outcome=RunItemOutcome.FAILED,
+            reason=str(exc),
+            failed_charge=exc.charge,
+        )
     except (AhrefsUnavailableError, AhrefsHTTPError) as exc:
         logger.warning(
             "collect_task_failed",

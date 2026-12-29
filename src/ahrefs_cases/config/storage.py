@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 
 from ahrefs_cases.config._base import Settings
 
@@ -31,3 +31,8 @@ class StorageSettings(Settings):
     включается осознанно, переменной окружения."""
 
     echo_sql: bool = Field(False, validation_alias="DB_ECHO_SQL")
+
+    app_db_password: SecretStr = Field(SecretStr(""), validation_alias="APP_DB_PASSWORD")
+    """Пароль роли приложения. Нужен одному `migrate` (`storage/app_role.py`): он
+    заводит роль под владельцем базы. Само приложение получает его внутри
+    `DATABASE_URL`; в дев-стенде роли нет, и пусто здесь — норма."""

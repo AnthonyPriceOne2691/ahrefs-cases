@@ -11,20 +11,30 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from email.message import Message
+from io import BytesIO
 from pathlib import Path
-from urllib.parse import unquote
+from zipfile import ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
-from tests.owned_rows import delete_owned
+from sqlalchemy.ext.asyncio import AsyncSession
+from tests.owned_rows import delete_owned, drop_ruleset
 
 from ahrefs_cases.api import security
 from ahrefs_cases.api.main import app
-from ahrefs_cases.storage import UserGroup
+from ahrefs_cases.cases.store import store_artifact
+from ahrefs_cases.storage import Group, MetricSource, UserGroup
+from ahrefs_cases.storage._enums import CaseStatus
+from ahrefs_cases.storage.models.case import Case
+from ahrefs_cases.storage.models.project import Project
+from ahrefs_cases.storage.models.ruleset import Ruleset
 from ahrefs_cases.storage.models.user import User
+from ahrefs_cases.storage.models.verdict import Verdict
 
 PASSWORD = "очень-длинный-пароль"
 EMAIL = "packer@test.local"
@@ -33,7 +43,7 @@ EMAIL = "packer@test.local"
 @pytest.fixture(scope="module")
 def writer() -> Iterator[Callable[[Callable[..., object]], None]]:
     """Своя сессия для записи мимо приложения — один цикл на модуль (урок L51)."""
-    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+    from sqlalchemy.ext.asyncio import create_async_engine
 
     from ahrefs_cases import config
 
@@ -129,12 +139,27 @@ def test_missing_pack_is_an_answer(client: TestClient, out_dir: Path) -> None:
     assert "собер" in body["note"].lower()
 
 
-def test_pack_reports_the_newest_archive(client: TestClient, out_dir: Path) -> None:
+def _write_pack(path: Path, pdfs: dict[str, bytes]) -> bytes:
+    rows = ["домен;группа;файл"]
+    with ZipFile(path, "w") as bundle:
+        for name, content in pdfs.items():
+            bundle.writestr(name, content)
+            domain = name.split(" — ", 1)[0]
+            rows.append(f"{domain};good;{name}")
+        manifest = ("\r\n".join(rows) + "\r\n").encode("utf-8-sig")
+        bundle.writestr("кейсы.csv", manifest)
+    return manifest
+
+
+def test_pack_reports_the_newest_archive(
+    client: TestClient, out_dir: Path, pack_pdfs: dict[str, bytes]
+) -> None:
     """E9: имя, размер и время сборки — свежего архива, а не первого попавшегося."""
-    old = out_dir / "кейсы-2026-09-01.zip"
-    old.write_bytes("PK\x03\x04старая".encode())
+    old = out_dir / "кейсы-2026-09-21.zip"
+    first = next(iter(pack_pdfs))
+    _write_pack(old, {first: pack_pdfs[first]})
     fresh = out_dir / "кейсы-2026-09-11.zip"
-    fresh.write_bytes("PK\x03\x04свежая пачка".encode())
+    _write_pack(fresh, pack_pdfs)
     # Время файла, а не имя: сборка одного дня переписывает архив того же имени,
     # и «свежий по алфавиту» разошёлся бы с «собранным последним».
     older, newer = 1_757_000_000, 1_757_600_000
@@ -144,11 +169,29 @@ def test_pack_reports_the_newest_archive(client: TestClient, out_dir: Path) -> N
     body = client.get("/api/cases/pack", headers=_token(client)).json()
 
     assert body["exists"] is True
+    assert body["outdated"] is None
     assert body["filename"] == "кейсы-2026-09-11.zip"
     assert body["size_bytes"] == fresh.stat().st_size
     assert body["built_at"] == datetime.fromtimestamp(newer, tz=UTC).isoformat().replace(
         "+00:00", "Z"
     )
+
+
+def test_broken_pack_requires_rebuild(client: TestClient, out_dir: Path) -> None:
+    """Сигнатуры ZIP недостаточно для готовности и скачивания пачки."""
+    (out_dir / "кейсы-2026-09-11.zip").write_bytes(b"PK\x03\x04broken")
+    headers = _token(client)
+    state = client.get("/api/cases/pack", headers=headers)
+    download = client.get("/api/cases/pack/download", headers=headers)
+
+    assert state.status_code == 200
+    body = state.json()
+    assert body["exists"] is False
+    assert body["outdated"] is None
+    assert "архив не читается" in body["note"]
+    assert "соберите пачку кейсов заново" in body["note"]
+    assert download.status_code == 409
+    assert download.json()["detail"] == body["note"]
 
 
 def test_pack_download_without_archive_is_404(client: TestClient, out_dir: Path) -> None:
@@ -159,18 +202,93 @@ def test_pack_download_without_archive_is_404(client: TestClient, out_dir: Path)
     assert "прогоном" in response.json()["detail"]
 
 
-def test_pack_download_returns_the_file(client: TestClient, out_dir: Path) -> None:
+@pytest.fixture
+def pack_pdfs(
+    migrated_db: None,
+    out_dir: Path,
+    writer: Callable[[Callable[..., object]], None],
+) -> Iterator[dict[str, bytes]]:
+    """Два PDF с собственными кейсами и суммами, видимыми сессии API."""
+    version = "fixture-api-pack-download"
+    sources = {
+        "pack-one.example": b"%PDF-1.7\nalpha\n%%EOF",
+        "pack-two.example": b"%PDF-1.7\nbeta\n%%EOF",
+    }
+    paths = {domain: out_dir / f"{domain} — Кейс.pdf" for domain in sources}
+    for domain, path in paths.items():
+        path.write_bytes(sources[domain])
+
+    async def _cleanup(session: AsyncSession) -> None:
+        await delete_owned(session, domains=tuple(sources))
+        await drop_ruleset(session, version)
+
+    async def _seed(session: AsyncSession) -> None:
+        ruleset = Ruleset(version=version, payload={}, is_active=False, note="Тест выдачи пачки")
+        session.add(ruleset)
+        await session.flush()
+        for domain, path in paths.items():
+            project = Project(
+                domain=domain,
+                period_start=date(2025, 1, 1),
+                period_end=date(2025, 12, 1),
+                niche="fintech",
+                geo="US",
+                service_type="seo",
+                client="Fixture",
+                owner="Tester",
+                publishable=True,
+            )
+            session.add(project)
+            await session.flush()
+            verdict = Verdict(
+                project_id=project.id,
+                ruleset_id=ruleset.id,
+                group=Group.GOOD,
+                source=MetricSource.FIXTURE,
+            )
+            session.add(verdict)
+            await session.flush()
+            case = Case(
+                project_id=project.id,
+                verdict_id=verdict.id,
+                version=1,
+                anonymized=False,
+                status=CaseStatus.BUILT,
+            )
+            session.add(case)
+            await session.flush()
+            artifact = await store_artifact(session, case_id=case.id, path=path)
+            assert artifact.checksum == hashlib.sha256(sources[domain]).hexdigest()
+
+    writer(_cleanup)
+    try:
+        writer(_seed)
+        yield {path.name: sources[domain] for domain, path in paths.items()}
+    finally:
+        writer(_cleanup)
+
+
+def test_pack_download_returns_the_file(
+    client: TestClient, out_dir: Path, pack_pdfs: dict[str, bytes]
+) -> None:
     """E12: отдаётся тот самый ZIP и под тем же именем, что лежит на диске."""
     archive = out_dir / "кейсы-2026-09-11.zip"
-    archive.write_bytes("PK\x03\x04пачка кейсов".encode())
+    manifest = _write_pack(archive, pack_pdfs)
+    expected = {**pack_pdfs, "кейсы.csv": manifest}
 
     response = client.get("/api/cases/pack/download", headers=_token(client))
 
     assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
     assert response.content == archive.read_bytes()
-    # Имя кириллическое, и в заголовке оно уезжает процентами (RFC 5987).
-    # Спрашиваем про имя, которое увидит человек, а не про его кодировку.
-    assert "кейсы-2026-09-11.zip" in unquote(response.headers["content-disposition"])
+    with ZipFile(BytesIO(response.content)) as downloaded:
+        assert downloaded.namelist() == list(expected)
+        for name, content in expected.items():
+            assert downloaded.read(name) == content
+    disposition = Message()
+    disposition["Content-Disposition"] = response.headers["content-disposition"]
+    assert disposition.get_content_disposition() == "attachment"
+    assert disposition.get_filename() == archive.name
 
 
 def test_pack_word_does_not_become_a_case_id(client: TestClient, out_dir: Path) -> None:
