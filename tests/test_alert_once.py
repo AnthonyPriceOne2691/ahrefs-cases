@@ -86,9 +86,7 @@ async def committed_runs(migrated_db: None) -> AsyncIterator[tuple[int, int]]:
         yield ids
     finally:
         async with factory.begin() as session:
-            await session.execute(
-                delete(Run).where(Run.started_by == author_id, Run.id.in_(ids))
-            )
+            await session.execute(delete(Run).where(Run.started_by == author_id, Run.id.in_(ids)))
             await session.execute(delete(User).where(User.id == author_id))
 
 
